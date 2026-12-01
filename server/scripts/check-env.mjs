@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const rootDir = path.resolve(__dirname, "..");
+const serviceDir = path.resolve(__dirname, "..");
 
 function parseEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return {};
@@ -29,14 +29,7 @@ function parseEnvFile(filePath) {
 }
 
 const isVercel = Boolean(process.env.VERCEL);
-
-// Locally, allow fallback to client/.env and server/.env when not running in Vercel
-const localFallback = isVercel
-  ? {}
-  : {
-      ...parseEnvFile(path.join(rootDir, "server", ".env")),
-      ...parseEnvFile(path.join(rootDir, "client", ".env")),
-    };
+const localFallback = isVercel ? {} : parseEnvFile(path.join(serviceDir, ".env"));
 
 const getEnv = (key) => {
   const val = process.env[key];
@@ -45,14 +38,7 @@ const getEnv = (key) => {
   return fallback !== undefined && fallback.trim() !== "" ? fallback.trim() : "";
 };
 
-const requiredFrontendVars = [
-  "VITE_DATA_SOURCE",
-  "VITE_API_BASE_URL",
-  "VITE_FEATURE_LEADERBOARD",
-  "VITE_DEMO_MODE",
-];
-
-const requiredBackendVars = [
+const requiredVars = [
   "PORT",
   "NODE_ENV",
   "MONGODB_URI",
@@ -78,32 +64,20 @@ const recommendedOptionalVars = [
   "DEMO_MODE",
 ];
 
-const missingFrontend = requiredFrontendVars.filter((k) => !getEnv(k));
-const missingBackend = requiredBackendVars.filter((k) => !getEnv(k));
+const missing = requiredVars.filter((k) => !getEnv(k));
 const missingOptional = recommendedOptionalVars.filter((k) => !getEnv(k));
 
-if (missingFrontend.length > 0 || missingBackend.length > 0) {
-  console.error("\n[DEPLOY BLOCKED] Missing required environment variable(s):");
-  if (missingFrontend.length > 0) {
-    console.error("  Frontend (VITE_*):");
-    for (const k of missingFrontend) console.error(`    - ${k}`);
-  }
-  if (missingBackend.length > 0) {
-    console.error("  Backend (Server):");
-    for (const k of missingBackend) console.error(`    - ${k}`);
-  }
-  console.error(
-    "\nAdd all missing variables in Vercel -> Project Settings -> Environment Variables before deploying.\n"
-  );
+if (missing.length > 0) {
+  console.error("\n[SERVER DEPLOY BLOCKED] Missing required environment variable(s):");
+  for (const k of missing) console.error(`  - ${k}`);
+  console.error("\nAdd them in Vercel -> Project Settings -> Environment Variables.\n");
   process.exit(1);
 }
 
 if (missingOptional.length > 0) {
   console.warn(
-    `[ENV NOTICE] Optional/defaulted variables not explicitly set: ${missingOptional.join(", ")}`
+    `[SERVER ENV NOTICE] Optional/defaulted variables not explicitly set: ${missingOptional.join(", ")}`
   );
 }
 
-console.log(
-  `[ENV CHECK PASSED] All ${requiredFrontendVars.length} frontend and ${requiredBackendVars.length} backend required environment variables are present.`
-);
+console.log(`[SERVER ENV CHECK PASSED] All ${requiredVars.length} required backend variables are set.`);
