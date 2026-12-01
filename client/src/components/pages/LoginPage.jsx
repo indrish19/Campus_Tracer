@@ -230,7 +230,7 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
                 <Input
                   label="Username or Institutional Email"
                   type="text"
-                  placeholder="e.g. campus_admin or faculty@campus.edu"
+                  placeholder="e.g. campus_admin or faculty@gmrit.edu.in"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   required

@@ -377,7 +377,7 @@ export default function AdminFacultyPage({ notify }) {
                 <input
                   type="email"
                   required
-                  placeholder="e.g. turing@campus.edu"
+                  placeholder="e.g. faculty@gmrit.edu.in"
                   value={createForm.email}
                   onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
                   className="bg-surface-2 border border-border rounded-lg px-3.5 py-2 text-xs text-text focus:outline-none focus:border-[#ff4d6a]"

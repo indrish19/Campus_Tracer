@@ -64,7 +64,7 @@ async function main() {
   const accounts = [
     {
       username: (process.env.FACULTY_USERNAME || "campus_faculty").trim().toLowerCase(),
-      email: (process.env.FACULTY_EMAIL || "faculty@campus.edu").trim().toLowerCase(),
+      email: (process.env.FACULTY_EMAIL || "faculty@gmrit.edu.in").trim().toLowerCase(),
       name: "Dr. Faculty Mentor",
       password: process.env.FACULTY_PASSWORD || "",
       role: "faculty",
@@ -72,7 +72,7 @@ async function main() {
     },
     {
       username: (process.env.COORDINATOR_USERNAME || "campus_coordinator").trim().toLowerCase(),
-      email: (process.env.COORDINATOR_EMAIL || "coordinator@campus.edu").trim().toLowerCase(),
+      email: (process.env.COORDINATOR_EMAIL || "coordinator@gmrit.edu.in").trim().toLowerCase(),
       name: "Department Coordinator",
       password: process.env.COORDINATOR_PASSWORD || "",
       role: "coordinator",

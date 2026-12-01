@@ -274,11 +274,11 @@ export default function RegisterStudentPage({ notify }) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <Input
               label="Roll No / Student ID"
-              placeholder="e.g. 24CS001"
+              placeholder="e.g. 24341A05C3"
               value={rollNumber}
               onChange={(e) => setRollNumber(e.target.value.toUpperCase())}
               error={serverErrors.rollNumber}
-              helperText="Must match institution roll number format (e.g. 24CS001)"
+              helperText="Must match institution roll number format (e.g. 24341A05C3 or 24CS001)"
               required
             />
 
@@ -295,7 +295,7 @@ export default function RegisterStudentPage({ notify }) {
               <Input
                 label="University Email"
                 type="email"
-                placeholder="e.g. jdoe@campus.edu"
+                placeholder="e.g. 24341a05c3@gmrit.edu.in"
                 value={universityEmail}
                 onChange={(e) => setUniversityEmail(e.target.value.toLowerCase())}
                 error={serverErrors.universityEmail}

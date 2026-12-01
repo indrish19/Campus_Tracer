@@ -53,8 +53,8 @@ export const env = Object.freeze({
   TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY,
   ADMIN_USERNAME: process.env.ADMIN_USERNAME || "campus_admin",
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || "",
-  ROLL_NUMBER_REGEX: process.env.ROLL_NUMBER_REGEX || "^[0-9]{2}[A-Z]{2}[0-9]{3}$",
-  ALLOWED_EMAIL_DOMAINS: (process.env.ALLOWED_EMAIL_DOMAINS || "campus.edu,student.campus.edu,faculty.campus.edu")
+  ROLL_NUMBER_REGEX: process.env.ROLL_NUMBER_REGEX || "^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$",
+  ALLOWED_EMAIL_DOMAINS: (process.env.ALLOWED_EMAIL_DOMAINS || "gmrit.edu.in,campus.edu,student.campus.edu,faculty.campus.edu")
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean),
