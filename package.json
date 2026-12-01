@@ -8,12 +8,15 @@
   },
   "scripts": {
     "dev": "npm --prefix client run dev",
-    "build": "npm --prefix client run build",
+    "build": "node scripts/check-vercel-env.mjs && npm --prefix client run build",
     "lint": "npm --prefix client run lint",
     "test": "node scripts/frontend-audit.mjs",
     "seed:admin": "npm --prefix server run seed:admin",
     "test:e2e": "playwright test",
     "audit:frontend": "node scripts/frontend-audit.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   },
   "keywords": [],
   "author": "",
