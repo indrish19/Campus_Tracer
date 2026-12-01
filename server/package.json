@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "nodemon src/server.js",
+    "build": "node scripts/check-env.mjs",
     "start": "node src/server.js",
     "seed:admin": "node src/scripts/seedAdmin.js",
     "db:init": "node src/scripts/initDb.js",
@@ -30,7 +31,8 @@
     "ioredis": "^6.1.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.0",
-    "pdfkit": "^0.21.0"
+    "pdfkit": "^0.21.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

@@ -4,6 +4,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import mongoose from "mongoose";
 import { env } from "./config/env.js";
+import { ensureServerlessDb } from "./config/serverlessDb.js";
 import { ApiResponse } from "./utils/ApiResponse.js";
 import { ApiError } from "./utils/ApiError.js";
 import { asyncHandler } from "./utils/asyncHandler.js";
@@ -39,6 +40,19 @@ import rankingsRoutes from "./modules/rankings/rankings.routes.js";
 import activityRoutes from "./modules/activity/activity.routes.js";
 
 const app = express();
+
+// On Vercel serverless, trust reverse proxy and ensure cached MongoDB connection per request
+if (process.env.VERCEL) {
+  app.set("trust proxy", 1);
+  app.use(async (req, res, next) => {
+    try {
+      await ensureServerlessDb();
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
+}
 
 // Security headers
 app.use(helmet());

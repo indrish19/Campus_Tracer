@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
@@ -5,6 +6,12 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      // Ensure ../shared/schemas.js resolves zod from client/node_modules on Vercel
+      zod: fileURLToPath(new URL('./node_modules/zod', import.meta.url)),
+    },
+  },
   define: {
     'import.meta.env.VITE_FEATURE_LEADERBOARD': JSON.stringify(process.env.VITE_FEATURE_LEADERBOARD || 'true'),
   },
