@@ -16,6 +16,23 @@ export default defineConfig({
         target: 'http://127.0.0.1:5000',
         changeOrigin: true,
         secure: false,
+        configure: (proxy) => {
+          proxy.removeAllListeners('error')
+          proxy.on('error', (err, _req, res) => {
+            if (res && !res.headersSent && typeof res.writeHead === 'function') {
+              res.writeHead(503, { 'Content-Type': 'application/json' })
+              res.end(
+                JSON.stringify({
+                  success: false,
+                  message:
+                    err.code === 'ECONNREFUSED'
+                      ? 'Backend server is starting up on port 5000. Please wait a moment and retry.'
+                      : 'Proxy connection error while contacting backend.',
+                })
+              )
+            }
+          })
+        },
       },
     },
   },
