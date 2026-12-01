@@ -655,7 +655,10 @@ export class AuthService {
     }
 
     // If Staff
-    if (user.constructor.modelName === "Staff" || user.role === "admin" || user.role === "faculty") {
+    if (
+      user.constructor.modelName === "Staff" ||
+      ["admin", "faculty", "coordinator"].includes(user.role)
+    ) {
       const freshStaff = await Staff.findById(user._id);
       if (!freshStaff) throw new ApiError(404, "Staff profile not found.");
       return {

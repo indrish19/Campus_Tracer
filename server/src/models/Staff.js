@@ -43,7 +43,7 @@ const staffSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ["admin", "faculty"],
+      enum: ["admin", "faculty", "coordinator"],
       default: "faculty",
       required: true,
       index: true,

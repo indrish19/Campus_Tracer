@@ -9,6 +9,7 @@
     "build": "node scripts/check-env.mjs",
     "start": "node src/server.js",
     "seed:admin": "node src/scripts/seedAdmin.js",
+    "seed:accounts": "node src/scripts/seedAccounts.js",
     "db:init": "node src/scripts/initDb.js",
     "sync:student": "node src/scripts/syncLiveStudent.js",
     "test": "node --test tests/*.test.js"
