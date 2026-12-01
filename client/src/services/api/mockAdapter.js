@@ -168,7 +168,7 @@ export const mockAdapter = {
   },
   async facultyLogin({ username, email, password }) {
     const userKey = (username || email || '').trim().toLowerCase()
-    if ((userKey === 'campus_admin' || userKey === 'admin') && password === 'CampusAdmin#2026!Secured') {
+    if ((userKey === 'campus_admin' || userKey === 'admin') && password === 'CampusAdmin2k26') {
       const session = {
         user: { ...students[0], id: 'admin-1', name: 'Campus Administrator', username: 'campus_admin', role: 'admin', year: 0, section: 'Administration', activityDays: 0, projects: 0, skills: [] },
         demo: true,

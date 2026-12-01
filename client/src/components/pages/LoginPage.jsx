@@ -351,7 +351,7 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
                       finishLogin(() =>
                         api.facultyLogin({
                           username: 'campus_admin',
-                          password: 'CampusAdmin#2026!Secured',
+                          password: 'CampusAdmin2k26',
                         })
                       )
                     }
