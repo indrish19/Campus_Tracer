@@ -15,12 +15,14 @@ async function request(path, { method = 'GET', body, query } = {}) {
     if (value !== undefined && value !== '') url.searchParams.set(key, String(value))
   })
   const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), 20000)
   let response
   try {
     response = await fetch(url, {
       method,
       credentials: 'include',
-      signal: AbortSignal.timeout(10000),
+      signal: controller.signal,
       headers: {
         Accept: 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -30,11 +32,14 @@ async function request(path, { method = 'GET', body, query } = {}) {
       ...(body ? { body: JSON.stringify(body) } : {}),
     })
   } catch (netErr) {
+    const timedOut = netErr?.name === 'TimeoutError' || netErr?.name === 'AbortError'
     throw new Error(
-      netErr.name === 'TimeoutError'
+      timedOut
         ? 'The request timed out. Please check that the server is running.'
         : 'Could not connect to the campus server. Please ensure the backend is running.'
     )
+  } finally {
+    clearTimeout(timeoutId)
   }
   if (!response.ok) {
     let message = ''
@@ -103,6 +108,7 @@ export const httpAdapter = {
       if (user) {
         try {
           localStorage.setItem('campus-session', JSON.stringify({ user }))
+          window.dispatchEvent(new Event('campus-session-updated'))
         } catch (_) { }
       }
     }

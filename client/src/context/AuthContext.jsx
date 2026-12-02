@@ -50,6 +50,21 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     fetchCurrentUser()
+    const handleSessionUpdate = () => {
+      try {
+        const stored = localStorage.getItem('campus-session')
+        if (stored) {
+          const parsed = JSON.parse(stored)
+          if (parsed?.user) {
+            setSession({ user: parsed.user, demo: Boolean(parsed.demo) })
+            return
+          }
+        }
+      } catch (_) {}
+      fetchCurrentUser()
+    }
+    window.addEventListener('campus-session-updated', handleSessionUpdate)
+    return () => window.removeEventListener('campus-session-updated', handleSessionUpdate)
   }, [fetchCurrentUser])
 
   const loginWithGithub = useCallback(() => {

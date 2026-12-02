@@ -494,6 +494,12 @@ export default function RankingsPage({ role = 'student' }) {
                   const isTop1 = student.rank === 1
                   const isTop2 = student.rank === 2
                   const isTop3 = student.rank === 3
+                  const avatarInitials = (student.fullName || student.name || 'ST')
+                    .split(' ')
+                    .map((n) => n[0])
+                    .join('')
+                    .substring(0, 2)
+                    .toUpperCase()
 
                   return (
                     <tr

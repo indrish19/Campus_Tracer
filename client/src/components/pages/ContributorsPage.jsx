@@ -552,14 +552,20 @@ export default function ContributorsPage({ role = 'student' }) {
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap gap-1 max-w-[180px]">
                           {(c.primaryLanguages || []).length > 0 ? (
-                            c.primaryLanguages.map((lang, lIdx) => (
-                              <span
-                                key={lIdx}
-                                className="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-[10px] text-text font-mono"
-                              >
-                                {lang}
-                              </span>
-                            ))
+                            c.primaryLanguages.map((lang, lIdx) => {
+                              const label =
+                                typeof lang === 'string'
+                                  ? lang
+                                  : lang?.name || lang?.language || 'Unknown'
+                              return (
+                                <span
+                                  key={lang?._id || label || lIdx}
+                                  className="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-[10px] text-text font-mono"
+                                >
+                                  {label}
+                                </span>
+                              )
+                            })
                           ) : (
                             <span className="text-[10px] text-text/30 font-mono">—</span>
                           )}

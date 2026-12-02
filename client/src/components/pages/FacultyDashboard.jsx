@@ -28,6 +28,7 @@ import {
   Legend,
 } from 'recharts'
 import { useAuth } from '../../context/AuthContext'
+import { useSession } from '../layout/AppLayout'
 import { api } from '../../services/api'
 import {
   OutlinedTitle,
@@ -64,7 +65,10 @@ function CustomChartTooltip({ active, payload, label }) {
 }
 
 export default function FacultyDashboard({ notify }) {
-  const { role, user } = useAuth()
+  const { role: authRole, user: authUser } = useAuth()
+  const shellSession = useSession()
+  const user = shellSession?.user || authUser
+  const role = shellSession?.user?.role || authRole
   const isAdmin = role === 'admin'
   const navigate = useNavigate()
 
@@ -94,18 +98,33 @@ export default function FacultyDashboard({ notify }) {
 
   if (loading && !dashboardData) {
     return (
-      <div className="flex flex-col gap-6 animate-pulse select-none">
-        <div className="h-28 rounded-xl bg-surface border border-border" />
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="h-24 rounded-xl bg-surface border border-border" />
-          ))}
+      <div className="flex flex-col gap-6 select-none" role="status" aria-label="Loading cohort telemetry">
+        <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-surface border border-border text-xs text-text-muted">
+          <span className="flex items-center gap-2">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent" />
+            <span>Loading cohort telemetry from database...</span>
+          </span>
+          <button
+            type="button"
+            onClick={loadDashboard}
+            className="text-accent hover:underline font-semibold cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="h-44 rounded-xl bg-surface border border-border" />
-          <div className="h-44 rounded-xl bg-surface border border-border" />
+        <div className="flex flex-col gap-6 animate-pulse">
+          <div className="h-28 rounded-xl bg-surface-2/80 border border-border" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="h-24 rounded-xl bg-surface-2/80 border border-border" />
+            ))}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="h-44 rounded-xl bg-surface-2/80 border border-border" />
+            <div className="h-44 rounded-xl bg-surface-2/80 border border-border" />
+          </div>
+          <div className="h-64 rounded-xl bg-surface-2/80 border border-border" />
         </div>
-        <div className="h-64 rounded-xl bg-surface border border-border" />
       </div>
     )
   }
