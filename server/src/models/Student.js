@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.js";
 
@@ -10,6 +11,13 @@ const studentSchema = new mongoose.Schema(
       unique: true,
       trim: true,
       uppercase: true,
+      index: true,
+    },
+    rollNo: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      sparse: true,
       index: true,
     },
     fullName: {
@@ -110,9 +118,26 @@ const studentSchema = new mongoose.Schema(
     ],
     status: {
       type: String,
-      enum: ["active", "inactive"],
+      enum: ["enrolled", "active", "inactive", "suspended"],
       default: "active",
       index: true,
+    },
+    passwordHash: {
+      type: String,
+      select: false,
+      default: null,
+    },
+    failedAttempts: {
+      type: Number,
+      default: 0,
+    },
+    lockUntil: {
+      type: Date,
+      default: null,
+    },
+    lastLoginAt: {
+      type: Date,
+      default: null,
     },
     isActive: {
       type: Boolean,
@@ -179,12 +204,14 @@ const studentSchema = new mongoose.Schema(
     timestamps: true,
     toJSON: {
       transform(doc, ret) {
+        delete ret.passwordHash;
         delete ret.__v;
         return ret;
       },
     },
     toObject: {
       transform(doc, ret) {
+        delete ret.passwordHash;
         delete ret.__v;
         return ret;
       },
@@ -198,9 +225,15 @@ studentSchema.pre("validate", function () {
   if (this.name && !this.fullName) this.fullName = this.name;
   if (this.universityEmail && !this.email) this.email = this.universityEmail;
   if (this.email && !this.universityEmail) this.universityEmail = this.email;
+  if (!this.rollNumber && this.rollNo) {
+    this.rollNumber = this.rollNo;
+  }
   if (!this.rollNumber) {
     const rnd = Math.floor(Math.random() * 800 + 100);
     this.rollNumber = `24CS${rnd}`;
+  }
+  if (!this.rollNo && this.rollNumber) {
+    this.rollNo = this.rollNumber;
   }
   if (!this.githubUsername) {
     this.githubUsername = `student_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
@@ -209,8 +242,11 @@ studentSchema.pre("validate", function () {
   if (!this.department) this.department = "CSE";
   if (this.avatarUrl && !this.avatar) this.avatar = this.avatarUrl;
   if (this.avatar && !this.avatarUrl) this.avatarUrl = this.avatar;
-  if (this.status) this.isActive = this.status === "active";
-  if (this.isActive !== undefined && !this.status) this.status = this.isActive ? "active" : "inactive";
+  if (this.status) {
+    this.isActive = this.status === "active" || this.status === "enrolled";
+  } else if (this.isActive !== undefined) {
+    this.status = this.isActive ? "active" : "inactive";
+  }
 });
 
 // Compound indexes for fast admin querying and filtering
@@ -218,8 +254,19 @@ studentSchema.index({ department: 1, batch: 1, status: 1 });
 studentSchema.index({ department: 1, status: 1 });
 studentSchema.index({ fullName: "text", rollNumber: "text", githubUsername: "text" });
 
+// Instance method to check temporary password lockout
+studentSchema.methods.isLocked = function () {
+  return Boolean(this.lockUntil && this.lockUntil.getTime() > Date.now());
+};
+
+// Instance method to compare candidate password against passwordHash
+studentSchema.methods.comparePassword = async function (candidatePassword) {
+  if (!this.passwordHash) return false;
+  return bcrypt.compare(candidatePassword, this.passwordHash);
+};
+
 // Instance method to generate signed JWT token for Student
-studentSchema.methods.generateAuthToken = function (expiresIn = "15m") {
+studentSchema.methods.generateAuthToken = function (expiresIn = "7d") {
   return jwt.sign(
     {
       id: this._id,

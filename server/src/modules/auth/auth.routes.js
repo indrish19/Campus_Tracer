@@ -19,19 +19,12 @@ router.post(
 
 router.post(
   "/login",
-  staffLoginRateLimiter,
+  authRateLimiter,
   authController.login
 );
 
-// 3. Public student registration is disabled in admin-managed flow
-router.post("/register", (req, res, next) => {
-  next(
-    new ApiError(
-      403,
-      "Student self-registration is disabled. Students must be enrolled by a department administrator."
-    )
-  );
-});
+// 3. Student Claim Registration (admin-enrolled students set their password)
+router.post("/register", authRateLimiter, authController.registerStudent);
 
 // 4. Session management & user profile
 router.post("/change-password", authMiddleware, authController.changePassword);

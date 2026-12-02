@@ -13,6 +13,27 @@ import { encryptToken, decryptToken } from "../../utils/encryptToken.js";
 import { dispatchInitialSync } from "../../queues/github.queue.js";
 import { logger } from "../../utils/logger.js";
 
+const DUMMY_BCRYPT_HASH = bcrypt.hashSync("TimingEqualizerDummy#2026!", 12);
+
+function makeAuthError(statusCode, message, { code, fieldErrors } = {}) {
+  const err = new ApiError(statusCode, message);
+  if (code) err.code = code;
+  if (fieldErrors) err.fieldErrors = fieldErrors;
+  return err;
+}
+
+function formatZodFieldErrors(zodError) {
+  const errors = {};
+  for (const issue of zodError.issues || zodError.errors || []) {
+    const field = String(issue.path?.[0] || "_form");
+    if (!errors[field]) errors[field] = [];
+    if (!errors[field].includes(issue.message)) {
+      errors[field].push(issue.message);
+    }
+  }
+  return errors;
+}
+
 export class AuthService {
   /**
    * Generates the GitHub OAuth authorization URL with a random CSRF state
@@ -592,61 +613,299 @@ export class AuthService {
     return { message: "Password updated successfully." };
   }
 
-  async register(data) {
-    throw new ApiError(
-      403,
-      "Student self-registration is disabled. Students must be enrolled by a department administrator."
+  async registerStudentAccount(payload, reqMeta = {}) {
+    const RegisterSchema = z
+      .object({
+        rollNo: z
+          .string({ required_error: "Roll number is required" })
+          .trim()
+          .min(1, "Roll number is required"),
+        email: z
+          .string({ required_error: "College email is required" })
+          .trim()
+          .toLowerCase()
+          .email("Please provide a valid college email address"),
+        password: z
+          .string({ required_error: "Password is required" })
+          .min(8, "Password must be at least 8 characters long")
+          .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+          .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+          .regex(/[0-9]/, "Password must contain at least one number"),
+        confirmPassword: z
+          .string({ required_error: "Please confirm your password" })
+          .min(1, "Please confirm your password"),
+      })
+      .refine((data) => data.password === data.confirmPassword, {
+        path: ["confirmPassword"],
+        message: "Passwords do not match",
+      });
+
+    const validation = RegisterSchema.safeParse({
+      rollNo: payload?.rollNo ?? payload?.rollNumber ?? "",
+      email: payload?.email ?? payload?.universityEmail ?? "",
+      password: payload?.password ?? "",
+      confirmPassword: payload?.confirmPassword ?? "",
+    });
+
+    if (!validation.success) {
+      throw makeAuthError(422, "Please fix the validation errors below.", {
+        fieldErrors: formatZodFieldErrors(validation.error),
+      });
+    }
+
+    const rollNo = validation.data.rollNo.toUpperCase();
+    const email = validation.data.email.toLowerCase();
+
+    const student = await Student.findOne({
+      $and: [
+        { $or: [{ rollNo }, { rollNumber: rollNo }] },
+        { $or: [{ email }, { universityEmail: email }] },
+        { deletedAt: null },
+      ],
+    }).select("+passwordHash");
+
+    if (!student) {
+      try {
+        await AuditLog.create({
+          actorId: null,
+          actorRole: "anonymous",
+          action: "STUDENT_REGISTER_NOT_ENROLLED",
+          targetType: "Student",
+          targetId: rollNo,
+          details: { rollNo, email },
+          ipAddress: reqMeta.ip || "",
+          userAgent: reqMeta.userAgent || "",
+        });
+      } catch (_) {}
+
+      throw makeAuthError(
+        403,
+        "We couldn't find an enrolment for this roll number and email. Ask your department admin to enroll you.",
+        { code: "NOT_ENROLLED" }
+      );
+    }
+
+    if (student.status === "suspended" || student.status === "inactive" || student.isActive === false) {
+      throw makeAuthError(
+        403,
+        "Your student account is suspended. Please contact your department administrator.",
+        { code: "SUSPENDED" }
+      );
+    }
+
+    if (student.passwordHash) {
+      throw makeAuthError(
+        409,
+        "You're already registered. Log in instead.",
+        { code: "ALREADY_REGISTERED" }
+      );
+    }
+
+    const passwordHash = await bcrypt.hash(validation.data.password, 12);
+    const now = new Date();
+    student.passwordHash = passwordHash;
+    student.status = "active";
+    student.isActive = true;
+    student.registeredAt = now;
+    student.lastLoginAt = now;
+    student.failedAttempts = 0;
+    student.lockUntil = null;
+    await student.save();
+
+    try {
+      await AuditLog.create({
+        actorId: student._id,
+        actorRole: "student",
+        action: "STUDENT_PASSWORD_REGISTERED",
+        targetType: "Student",
+        targetId: student._id.toString(),
+        details: {
+          rollNo: student.rollNumber || student.rollNo,
+          email: student.universityEmail || student.email,
+        },
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    const token = student.generateAuthToken("7d");
+    const refreshToken = jwt.sign(
+      { id: student._id, type: "student", role: "student" },
+      env.JWT_SECRET,
+      { expiresIn: "7d" }
     );
+
+    return {
+      student: {
+        id: student._id.toString(),
+        name: student.fullName || student.name,
+        rollNo: student.rollNumber || student.rollNo,
+      },
+      token,
+      refreshToken,
+    };
+  }
+
+  async loginStudent(payload, reqMeta = {}) {
+    const StudentLoginSchema = z.object({
+      identifier: z
+        .string({ required_error: "Roll number or email is required" })
+        .trim()
+        .min(1, "Roll number or email is required"),
+      password: z
+        .string({ required_error: "Password is required" })
+        .min(1, "Password is required"),
+    });
+
+    const validation = StudentLoginSchema.safeParse({
+      identifier: payload?.identifier ?? payload?.email ?? payload?.rollNo ?? "",
+      password: payload?.password ?? "",
+    });
+
+    if (!validation.success) {
+      throw makeAuthError(422, "Please fix the validation errors below.", {
+        fieldErrors: formatZodFieldErrors(validation.error),
+      });
+    }
+
+    const rawId = validation.data.identifier;
+    const upperId = rawId.toUpperCase();
+    const lowerId = rawId.toLowerCase();
+
+    const student = await Student.findOne({
+      $and: [
+        {
+          $or: [
+            { rollNo: upperId },
+            { rollNumber: upperId },
+            { email: lowerId },
+            { universityEmail: lowerId },
+          ],
+        },
+        { deletedAt: null },
+      ],
+    }).select("+passwordHash");
+
+    if (!student) {
+      // Equalise timing on unknown identifiers without revealing existence
+      await bcrypt.compare(validation.data.password, DUMMY_BCRYPT_HASH);
+      throw makeAuthError(
+        401,
+        "Roll number/email or password is incorrect.",
+        { code: "INVALID_CREDENTIALS" }
+      );
+    }
+
+    if (student.status === "suspended" || student.status === "inactive" || student.isActive === false) {
+      throw makeAuthError(
+        403,
+        "Your student account is suspended. Contact your administrator.",
+        { code: "SUSPENDED" }
+      );
+    }
+
+    if (!student.passwordHash) {
+      throw makeAuthError(
+        401,
+        "You're enrolled but haven't registered yet. Use Register to set your password.",
+        { code: "NOT_REGISTERED" }
+      );
+    }
+
+    if (student.isLocked()) {
+      const minutesLeft = Math.max(
+        1,
+        Math.ceil((student.lockUntil.getTime() - Date.now()) / 60000)
+      );
+      throw makeAuthError(
+        423,
+        `Too many attempts. Try again in ${minutesLeft} min.`,
+        { code: "LOCKED" }
+      );
+    }
+
+    const isMatch = await student.comparePassword(validation.data.password);
+    if (!isMatch) {
+      const nextAttempts = (student.failedAttempts || 0) + 1;
+      if (nextAttempts >= 5) {
+        student.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+        student.failedAttempts = 0;
+      } else {
+        student.failedAttempts = nextAttempts;
+      }
+      await student.save();
+
+      try {
+        await AuditLog.create({
+          actorId: student._id,
+          actorRole: "student",
+          action: nextAttempts >= 5 ? "STUDENT_ACCOUNT_LOCKOUT" : "STUDENT_LOGIN_FAILURE",
+          targetType: "Student",
+          targetId: student._id.toString(),
+          details: {
+            rollNo: student.rollNumber || student.rollNo,
+            locked: nextAttempts >= 5,
+          },
+          ipAddress: reqMeta.ip || "",
+          userAgent: reqMeta.userAgent || "",
+        });
+      } catch (_) {}
+
+      throw makeAuthError(
+        401,
+        "Roll number/email or password is incorrect.",
+        { code: "INVALID_CREDENTIALS" }
+      );
+    }
+
+    student.failedAttempts = 0;
+    student.lockUntil = null;
+    student.lastLoginAt = new Date();
+    if (student.status === "enrolled") {
+      student.status = "active";
+      student.isActive = true;
+    }
+    await student.save();
+
+    try {
+      await AuditLog.create({
+        actorId: student._id,
+        actorRole: "student",
+        action: "STUDENT_LOGIN_SUCCESS",
+        targetType: "Student",
+        targetId: student._id.toString(),
+        details: {
+          rollNo: student.rollNumber || student.rollNo,
+        },
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    const token = student.generateAuthToken("7d");
+    const refreshToken = jwt.sign(
+      { id: student._id, type: "student", role: "student" },
+      env.JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    return {
+      student: {
+        id: student._id.toString(),
+        name: student.fullName || student.name,
+        rollNo: student.rollNumber || student.rollNo,
+      },
+      token,
+      refreshToken,
+    };
+  }
+
+  async register(data, reqMeta = {}) {
+    return this.registerStudentAccount(data, reqMeta);
   }
 
   async login(emailOrUsername, password, reqMeta = {}) {
-    // If credentials match staff format or email, attempt staff login first
-    try {
-      return await this.loginStaff(
-        { username: emailOrUsername, password },
-        reqMeta
-      );
-    } catch (staffErr) {
-      if (staffErr.statusCode === 423 || staffErr.statusCode === 429) {
-        throw staffErr;
-      }
-      // If student login exists with legacy email/password:
-      const student = await Student.findOne({
-        $or: [
-          { email: emailOrUsername.toLowerCase() },
-          { username: emailOrUsername.toLowerCase() },
-        ],
-      }).select("+password");
-
-      if (!student) {
-        throw new ApiError(401, "Invalid credentials");
-      }
-
-      if (!student.isActive) {
-        throw new ApiError(
-          403,
-          "Account has been deactivated. Please contact administration."
-        );
-      }
-
-      const isMatch = await student.isPasswordMatch(password);
-      if (!isMatch) {
-        throw new ApiError(401, "Invalid credentials");
-      }
-
-      const token = student.generateAuthToken("15m");
-      const refreshToken = jwt.sign(
-        { id: student._id, type: "student" },
-        env.JWT_SECRET,
-        { expiresIn: "7d" }
-      );
-
-      return {
-        user: student,
-        token,
-        refreshToken,
-      };
-    }
+    return this.loginStudent({ identifier: emailOrUsername, password }, reqMeta);
   }
 
   async getCurrentUser(user) {

@@ -113,11 +113,81 @@ export const staffLogin = asyncHandler(async (req, res) => {
   return new ApiResponse(200, "Authentication successful", result).send(res);
 });
 
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+function setSessionCookies(res, token, refreshToken) {
+  res.cookie("token", token, {
+    httpOnly: true,
+    secure: env.isProduction,
+    sameSite: "lax",
+    maxAge: SEVEN_DAYS_MS,
+  });
+
+  if (refreshToken) {
+    res.cookie("refreshToken", refreshToken, {
+      httpOnly: true,
+      secure: env.isProduction,
+      sameSite: "lax",
+      maxAge: SEVEN_DAYS_MS,
+    });
+  }
+}
+
+function sendAuthError(res, err) {
+  const statusCode = err?.statusCode || 500;
+  return res.status(statusCode).json({
+    success: false,
+    ...(err?.code ? { code: err.code } : {}),
+    message: err?.message || "Authentication failed.",
+    ...(err?.fieldErrors ? { errors: err.fieldErrors } : {}),
+  });
+}
+
 /**
- * Legacy login proxy to staff login
+ * Student account claim registration (enrolled student sets password)
+ * POST /api/auth/register
+ */
+export const registerStudent = asyncHandler(async (req, res) => {
+  const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+  try {
+    const result = await authService.registerStudentAccount(req.body, reqMeta);
+    setSessionCookies(res, result.token, result.refreshToken);
+    return res.status(201).json({
+      success: true,
+      message: "Account registered successfully.",
+      student: result.student,
+      data: {
+        student: result.student,
+        token: result.token,
+      },
+    });
+  } catch (err) {
+    return sendAuthError(res, err);
+  }
+});
+
+/**
+ * Student login with roll number or college email + password
  * POST /api/auth/login
  */
-export const login = staffLogin;
+export const login = asyncHandler(async (req, res) => {
+  const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+  try {
+    const result = await authService.loginStudent(req.body, reqMeta);
+    setSessionCookies(res, result.token, result.refreshToken);
+    return res.status(200).json({
+      success: true,
+      message: "Authentication successful",
+      student: result.student,
+      data: {
+        student: result.student,
+        token: result.token,
+      },
+    });
+  } catch (err) {
+    return sendAuthError(res, err);
+  }
+});
 
 /**
  * Change password endpoint for authenticated users
@@ -138,6 +208,18 @@ export const changePassword = asyncHandler(async (req, res) => {
  * GET /api/auth/me
  */
 export const getMe = asyncHandler(async (req, res) => {
+  if (
+    !req.user ||
+    req.user.status === "suspended" ||
+    req.user.status === "inactive" ||
+    req.user.isActive === false
+  ) {
+    return res.status(401).json({
+      success: false,
+      message: "Authentication required or account is not active.",
+    });
+  }
+
   const user = await authService.getCurrentUser(req.user);
 
   const formattedUser = {
@@ -169,6 +251,16 @@ export const getMe = asyncHandler(async (req, res) => {
     message: "User profile retrieved successfully",
     data: user,
     user: formattedUser,
+    ...(formattedUser.role === "student"
+      ? {
+          student: {
+            id: formattedUser.id,
+            name: formattedUser.name,
+            rollNo: user.rollNumber || user.rollNo || "",
+            email: user.universityEmail || user.email || "",
+          },
+        }
+      : {}),
     demo: false,
   });
 });
@@ -182,6 +274,7 @@ export const logout = asyncHandler(async (req, res) => {
   res.clearCookie("accessToken");
   res.clearCookie("refreshToken");
   res.clearCookie("github_oauth_state");
+  res.clearCookie("github_code_verifier");
 
   return new ApiResponse(200, "Logged out successfully", null).send(res);
 });
