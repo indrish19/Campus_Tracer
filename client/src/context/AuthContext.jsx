@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
 
+const API_URL = (
+  import.meta.env?.VITE_API_URL ||
+  import.meta.env?.VITE_API_BASE_URL ||
+  '/api'
+).replace(/\/+$/, '')
+
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
@@ -11,7 +17,7 @@ export function AuthProvider({ children }) {
     try {
       setLoading(true)
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
-      const res = await fetch('/api/auth/me', {
+      const res = await fetch(`${API_URL}/auth/me`, {
         credentials: 'include',
         headers: {
           Accept: 'application/json',
@@ -69,13 +75,13 @@ export function AuthProvider({ children }) {
 
   const loginWithGithub = useCallback(() => {
     // Full-page redirect to GitHub OAuth initiation endpoint
-    window.location.href = '/api/auth/github'
+    window.location.href = `${API_URL}/auth/github`
   }, [])
 
   const logout = useCallback(async () => {
     try {
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
-      await fetch('/api/auth/logout', {
+      await fetch(`${API_URL}/auth/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -96,7 +102,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   const disconnectGithub = useCallback(async () => {
-    const res = await fetch('/api/auth/disconnect', {
+    const res = await fetch(`${API_URL}/auth/disconnect`, {
       method: 'POST',
       credentials: 'include',
       headers: { Accept: 'application/json' },

@@ -1,13 +1,22 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["bom1"],
   "services": {
     "client": {
       "root": "client",
-      "framework": "vite"
+      "framework": "vite",
+      "outputDirectory": "dist",
+      "rewrites": [
+        {
+          "source": "/(.*)",
+          "destination": "/index.html"
+        }
+      ]
     },
     "server": {
       "root": "server",
-      "framework": "express"
+      "framework": "express",
+      "entrypoint": "src/app.js"
     }
   },
   "rewrites": [
@@ -18,10 +27,29 @@
       }
     },
     {
-      "source": "/(.*)",
+      "source": "/assets/(.*)",
       "destination": {
         "service": "client"
       }
+    },
+    {
+      "source": "/(.*\\.(?:js|mjs|css|map|json|webmanifest|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|eot|txt|xml|wasm))",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": {
+        "service": "client",
+        "path": "/index.html"
+      }
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/sync/cron",
+      "schedule": "0 2 * * *"
     }
   ]
 }

@@ -38,7 +38,14 @@ export default function ExportMenu({
       }
     })
 
-    window.open(`/api/v1/export?${queryParams.toString()}`, '_blank')
+    const apiBase = (
+      import.meta.env?.VITE_API_URL ||
+      import.meta.env?.VITE_API_BASE_URL ||
+      '/api'
+    )
+      .replace(/\/+$/, '')
+      .replace(/\/api(\/v1)?$/, '')
+    window.open(`${apiBase}/api/v1/export?${queryParams.toString()}`, '_blank')
   }
 
   return (

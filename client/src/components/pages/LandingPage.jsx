@@ -58,7 +58,12 @@ export default function LandingPage() {
   ])
 
   useEffect(() => {
-    fetch('/api/public/stats')
+    const apiBase = (
+      import.meta.env?.VITE_API_URL ||
+      import.meta.env?.VITE_API_BASE_URL ||
+      '/api'
+    ).replace(/\/+$/, '')
+    fetch(`${apiBase}/public/stats`)
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         const d = json?.data || json

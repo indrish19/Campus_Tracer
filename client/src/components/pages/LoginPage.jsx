@@ -605,7 +605,7 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
                     if (isMock) {
                       finishLogin(() => api.startGithubLogin())
                     } else {
-                      window.location.href = '/api/auth/github'
+                      window.location.href = `${API_URL}/auth/github`
                     }
                   }}
                   className="w-full py-3"

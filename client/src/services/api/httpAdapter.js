@@ -1,4 +1,8 @@
-const rawBase = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+const rawBase = (
+  import.meta.env?.VITE_API_URL ||
+  import.meta.env?.VITE_API_BASE_URL ||
+  ''
+).replace(/\/+$/, '')
 const cleanBase = rawBase.replace(/\/api(\/v1)?$/, '')
 
 const csrfToken = () => {
