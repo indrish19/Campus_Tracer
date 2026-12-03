@@ -9,6 +9,7 @@ import {
   dispatchRepositorySync,
   dispatchCohortSync,
 } from "../../queues/github.queue.js";
+import { runInitialSync } from "../../jobs/initialSync.job.js";
 
 /**
  * POST /api/sync/student/:id - Triggers on-demand synchronization for a specific student
@@ -149,5 +150,50 @@ export const getSyncRuns = asyncHandler(async (req, res) => {
       limit,
       totalPages: Math.ceil(total / limit) || 1,
     },
+  }).send(res);
+});
+
+/**
+ * GET /api/sync/cron - Serverless-safe incremental sync batch triggered by Vercel Cron
+ * Syncs the 5 stalest active students synchronously within serverless execution limits.
+ */
+export const runCronSync = asyncHandler(async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = req.headers.authorization || "";
+  const isVercelCron = Boolean(req.headers["x-vercel-cron"]);
+
+  if (cronSecret) {
+    if (authHeader !== `Bearer ${cronSecret}`) {
+      throw new ApiError(401, "Unauthorized cron invocation");
+    }
+  } else if (process.env.VERCEL && !isVercelCron) {
+    throw new ApiError(401, "Cron endpoint requires Vercel Cron header or CRON_SECRET");
+  }
+
+  const batchSize = Math.min(10, Math.max(1, parseInt(req.query.limit, 10) || 5));
+  const candidates = await Student.find({
+    status: "active",
+    deletedAt: null,
+    isDeleted: { $ne: true },
+    githubUsername: { $exists: true, $ne: "" },
+  })
+    .sort({ lastSyncedAt: 1 })
+    .limit(batchSize)
+    .select("_id fullName githubUsername lastSyncedAt")
+    .lean();
+
+  const results = [];
+  for (const student of candidates) {
+    try {
+      await runInitialSync(student._id, { mode: "scheduled", bypassRateLimit: false });
+      results.push({ studentId: String(student._id), username: student.githubUsername, status: "synced" });
+    } catch (err) {
+      results.push({ studentId: String(student._id), username: student.githubUsername, status: "skipped", error: err.message });
+    }
+  }
+
+  return new ApiResponse(200, `Cron batch sync processed ${results.length} student(s)`, {
+    processed: results.length,
+    results,
   }).send(res);
 });

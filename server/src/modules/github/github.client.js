@@ -3,37 +3,62 @@ import { throttling } from "@octokit/plugin-throttling";
 import { retry } from "@octokit/plugin-retry";
 import axios from "axios";
 import { githubConfig } from "../../config/github.js";
+import { env } from "../../config/env.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { logger } from "../../utils/logger.js";
 
 // Enhanced Octokit with enterprise throttling and retry plugins
 const PluggedOctokit = Octokit.plugin(throttling, retry);
 
-// In-memory ETag / conditional request cache
-const etagCache = new Map();
+// Bounded in-memory ETag + TTL payload cache (survives 304 Not Modified and 403/429 rate limits)
+const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
+const responseCache = new Map();
+
+function setCachedResponse(key, data, etag = null, ttlMs = DEFAULT_CACHE_TTL_MS) {
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, {
+    data,
+    etag: etag || responseCache.get(key)?.etag || null,
+    expiresAt: Date.now() + ttlMs,
+  });
+}
+
+function resolveGitHubToken(accessToken) {
+  return (accessToken || env.GITHUB_SERVER_TOKEN || process.env.GITHUB_SERVER_TOKEN || "").trim();
+}
+
+function isRateLimitError(err) {
+  const status = err?.status || err?.response?.status;
+  return status === 403 || status === 429;
+}
 
 export class GitHubClient {
   /**
    * Instantiates an Octokit client with throttling and retry capabilities
    */
   static getClient(accessToken) {
+    const resolvedToken = resolveGitHubToken(accessToken);
     return new PluggedOctokit({
-      auth: accessToken,
+      ...(resolvedToken ? { auth: resolvedToken } : {}),
       userAgent: "GitHub-Insight-Campus/1.0.0",
       throttle: {
-        onRateLimit: (retryAfter, options) => {
+        onRateLimit: (retryAfter, options, _octokit, retryCount) => {
           logger.warn(
             `GitHub Rate Limit: ${options.method} ${options.url} hit limit. Retrying after ${retryAfter}s.`
           );
-          if (retryAfter > 30) return false;
-          return true; // Auto-retry for short backoffs
+          if (retryCount < 2 && retryAfter <= 30) return true;
+          return false;
         },
-        onSecondaryRateLimit: (retryAfter, options) => {
+        onSecondaryRateLimit: (retryAfter, options, _octokit, retryCount) => {
           logger.warn(
             `GitHub Secondary Rate Limit: ${options.method} ${options.url}. Backing off for ${retryAfter}s.`
           );
-          if (retryAfter > 30) return false;
-          return true;
+          if (retryCount < 2 && retryAfter <= 30) return true;
+          return false;
         },
       },
       retry: {
@@ -126,7 +151,19 @@ export class GitHubClient {
    * Fetches 12 months of daily contribution counts via single GraphQL query
    */
   static async fetchContributionsGraphQL(accessToken, username, fromDate, toDate) {
-    const octokit = this.getClient(accessToken);
+    const resolvedToken = resolveGitHubToken(accessToken);
+    const cacheKey = `graphql_contrib:${username.toLowerCase()}`;
+    const cached = responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() && !fromDate && !toDate) {
+      return cached.data;
+    }
+
+    if (!resolvedToken) {
+      logger.warn(`Skipping GraphQL contributions query for ${username}: no GitHub token configured.`);
+      return cached?.data || null;
+    }
+
+    const octokit = this.getClient(resolvedToken);
 
     const from = fromDate ? new Date(fromDate).toISOString() : new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString();
     const to = toDate ? new Date(toDate).toISOString() : new Date().toISOString();
@@ -176,7 +213,7 @@ export class GitHubClient {
         }
       }
 
-      return {
+      const result = {
         totalContributions: collection.contributionCalendar?.totalContributions || 0,
         totalCommitContributions: collection.totalCommitContributions || 0,
         totalPullRequestContributions: collection.totalPullRequestContributions || 0,
@@ -184,8 +221,15 @@ export class GitHubClient {
         totalPullRequestReviewContributions: collection.totalPullRequestReviewContributions || 0,
         days,
       };
+      if (!fromDate && !toDate) {
+        setCachedResponse(cacheKey, result);
+      }
+      return result;
     } catch (err) {
       logger.warn(`GraphQL contributions query note for ${username}: ${err.message}`);
+      if (isRateLimitError(err) && cached?.data) {
+        return cached.data;
+      }
       return null;
     }
   }
@@ -201,7 +245,7 @@ export class GitHubClient {
 
     while (true) {
       const cacheKey = `repos:${page}`;
-      const etag = etagCache.get(cacheKey);
+      const cached = responseCache.get(cacheKey);
 
       try {
         const { data, headers } = await octokit.rest.repos.listForAuthenticatedUser({
@@ -209,20 +253,26 @@ export class GitHubClient {
           page,
           sort: "updated",
           affiliation: "owner,collaborator",
-          headers: etag ? { "if-none-match": etag } : {},
+          headers: cached?.etag ? { "if-none-match": cached.etag } : {},
         });
 
-        if (headers?.etag) {
-          etagCache.set(cacheKey, headers.etag);
-        }
+        setCachedResponse(cacheKey, data || [], headers?.etag);
 
         if (!data || data.length === 0) break;
         repos.push(...data);
         if (data.length < perPage) break;
         page++;
       } catch (err) {
-        if (err.status === 304) {
-          break; // Unmodified
+        if (err.status === 304 && cached?.data) {
+          setCachedResponse(cacheKey, cached.data, cached.etag);
+          repos.push(...cached.data);
+          if (cached.data.length < perPage) break;
+          page++;
+          continue;
+        }
+        if (isRateLimitError(err) && cached?.data) {
+          repos.push(...cached.data);
+          break;
         }
         throw err;
       }
@@ -235,25 +285,27 @@ export class GitHubClient {
    * Fetches languages breakdown for a repository
    */
   static async fetchRepositoryLanguages(accessToken, owner, repo) {
-    const octokit = this.getClient(accessToken);
     const cacheKey = `lang:${owner}/${repo}`;
-    const etag = etagCache.get(cacheKey);
+    const cached = responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
+    const octokit = this.getClient(accessToken);
 
     try {
       const { data, headers } = await octokit.rest.repos.listLanguages({
         owner,
         repo,
-        headers: etag ? { "if-none-match": etag } : {},
+        headers: cached?.etag ? { "if-none-match": cached.etag } : {},
       });
 
-      if (headers?.etag) {
-        etagCache.set(cacheKey, headers.etag);
-      }
-
+      setCachedResponse(cacheKey, data || {}, headers?.etag, 15 * 60 * 1000);
       return data || {};
     } catch (err) {
-      if (err.status === 304) {
-        return {};
+      if ((err.status === 304 || isRateLimitError(err)) && cached?.data) {
+        setCachedResponse(cacheKey, cached.data, cached.etag, 15 * 60 * 1000);
+        return cached.data;
       }
       return {};
     }
@@ -295,39 +347,64 @@ export class GitHubClient {
   }
 
   /**
-   * Fetches public profile for any GitHub username
+   * Fetches public profile for any GitHub username (cached for 5 minutes)
    */
   static async fetchUserProfile(accessToken, username) {
+    const cacheKey = `profile:${username.toLowerCase()}`;
+    const cached = responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
     const octokit = this.getClient(accessToken);
-    const { data: user } = await octokit.rest.users.getByUsername({ username });
-    return {
-      githubId: String(user.id),
-      username: user.login.toLowerCase(),
-      displayName: user.name || user.login,
-      avatarUrl: user.avatar_url || "",
-      profileUrl: user.html_url || "",
-      email: user.email ? user.email.toLowerCase() : "",
-      totalPublicRepos: user.public_repos || 0,
-      followersCount: user.followers || 0,
-      followingCount: user.following || 0,
-      bio: user.bio || "",
-      company: user.company || "",
-      location: user.location || "",
-    };
+    try {
+      const { data: user, headers } = await octokit.rest.users.getByUsername({
+        username,
+        headers: cached?.etag ? { "if-none-match": cached.etag } : {},
+      });
+      const profile = {
+        githubId: String(user.id),
+        username: user.login.toLowerCase(),
+        displayName: user.name || user.login,
+        avatarUrl: user.avatar_url || "",
+        profileUrl: user.html_url || "",
+        email: user.email ? user.email.toLowerCase() : "",
+        totalPublicRepos: user.public_repos || 0,
+        followersCount: user.followers || 0,
+        followingCount: user.following || 0,
+        bio: user.bio || "",
+        company: user.company || "",
+        location: user.location || "",
+      };
+      setCachedResponse(cacheKey, profile, headers?.etag);
+      return profile;
+    } catch (err) {
+      if ((err.status === 304 || isRateLimitError(err)) && cached?.data) {
+        setCachedResponse(cacheKey, cached.data, cached.etag);
+        return cached.data;
+      }
+      throw err;
+    }
   }
 
   /**
    * Lists public repositories for a specific user
    */
   static async listPublicUserRepos(accessToken, username) {
+    const fullCacheKey = `public_repos_all:${username.toLowerCase()}`;
+    const fullCached = responseCache.get(fullCacheKey);
+    if (fullCached && fullCached.expiresAt > Date.now()) {
+      return fullCached.data;
+    }
+
     const octokit = this.getClient(accessToken);
     const repos = [];
     let page = 1;
     const perPage = 100;
 
     while (page <= 5) {
-      const cacheKey = `public_repos:${username}:${page}`;
-      const etag = etagCache.get(cacheKey);
+      const cacheKey = `public_repos:${username.toLowerCase()}:${page}`;
+      const cached = responseCache.get(cacheKey);
 
       try {
         const { data, headers } = await octokit.rest.repos.listForUser({
@@ -336,25 +413,36 @@ export class GitHubClient {
           sort: "pushed",
           per_page: perPage,
           page,
-          headers: etag ? { "if-none-match": etag } : {},
+          headers: cached?.etag ? { "if-none-match": cached.etag } : {},
         });
 
-        if (headers?.etag) {
-          etagCache.set(cacheKey, headers.etag);
-        }
+        setCachedResponse(cacheKey, data || [], headers?.etag);
 
         if (!data || data.length === 0) break;
         repos.push(...data);
         if (data.length < perPage) break;
         page++;
       } catch (err) {
-        if (err.status === 304) {
-          break;
+        if (err.status === 304 && cached?.data) {
+          setCachedResponse(cacheKey, cached.data, cached.etag);
+          repos.push(...cached.data);
+          if (cached.data.length < perPage) break;
+          page++;
+          continue;
+        }
+        if (isRateLimitError(err) && fullCached?.data) {
+          return fullCached.data;
+        }
+        if (isRateLimitError(err) && cached?.data) {
+          repos.push(...cached.data);
         }
         break;
       }
     }
 
+    if (repos.length > 0) {
+      setCachedResponse(fullCacheKey, repos);
+    }
     return repos;
   }
 

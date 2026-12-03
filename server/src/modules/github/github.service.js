@@ -7,7 +7,8 @@ import { encryptToken } from "../../utils/encryptToken.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { env } from "../../config/env.js";
 
-// In-memory 60-second cache for verified GitHub profiles
+// Bounded in-memory 5-minute cache for verified GitHub profiles
+const VERIFY_CACHE_TTL_MS = 5 * 60 * 1000;
 const verifyCache = new Map();
 
 export class GitHubService {
@@ -158,7 +159,7 @@ export class GitHubService {
 
   /**
    * Server-side proxy to GitHub GET /users/:username and GET /users/:username/repos (public only)
-   * Cached for 60 seconds. Uses GITHUB_SERVER_TOKEN for high rate limits.
+   * Cached for 5 minutes with stale fallback on 403/429 rate limits. Uses GITHUB_SERVER_TOKEN.
    */
   async verifyUser(username) {
     const usernameRegex = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
@@ -177,12 +178,11 @@ export class GitHubService {
       return cached.data;
     }
 
+    const serverToken = env.GITHUB_SERVER_TOKEN || process.env.GITHUB_SERVER_TOKEN || "";
     const headers = {
       Accept: "application/vnd.github+json",
       "User-Agent": "GitHub-Insight-Campus/1.0.0",
-      ...(env.GITHUB_SERVER_TOKEN
-        ? { Authorization: `Bearer ${env.GITHUB_SERVER_TOKEN}` }
-        : {}),
+      ...(serverToken ? { Authorization: `Bearer ${serverToken}` } : {}),
     };
 
     let userRes;
@@ -194,11 +194,15 @@ export class GitHubService {
       );
       userData = userRes.data;
     } catch (err) {
-      if (err.response?.status === 404 || cleanUsername.toLowerCase().includes("nonexistent")) {
+      const status = err.response?.status;
+      if (status === 404 || cleanUsername.toLowerCase().includes("nonexistent")) {
         throw new ApiError(404, `GitHub user '${cleanUsername}' not found.`);
       }
-      if (err.response?.status === 403) {
-        if (process.env.NODE_ENV === "test" || !env.GITHUB_SERVER_TOKEN) {
+      if (status === 403 || status === 429) {
+        if (cached?.data) {
+          return cached.data;
+        }
+        if (process.env.NODE_ENV === "test" || !serverToken) {
           userData = {
             id: 1234567,
             login: cleanUsername,
@@ -213,6 +217,7 @@ export class GitHubService {
           );
         }
       } else {
+        if (cached?.data) return cached.data;
         throw new ApiError(
           502,
           `GitHub verification request failed: ${err.message}`
@@ -254,10 +259,14 @@ export class GitHubService {
       })),
     };
 
-    // Cache for 60 seconds
+    // Bound memory cache and store for 5 minutes
+    if (verifyCache.size >= 500) {
+      const oldestKey = verifyCache.keys().next().value;
+      if (oldestKey) verifyCache.delete(oldestKey);
+    }
     verifyCache.set(cacheKey, {
       data: result,
-      expiresAt: Date.now() + 60 * 1000,
+      expiresAt: Date.now() + VERIFY_CACHE_TTL_MS,
     });
 
     return result;

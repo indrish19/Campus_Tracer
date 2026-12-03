@@ -13,7 +13,11 @@ export async function ensureServerlessDb() {
   if (!globalThis._campusMongoosePromise) {
     globalThis._campusMongoosePromise = mongoose
       .connect(env.MONGODB_URI, {
+        maxPoolSize: 10,
+        minPoolSize: 1,
+        maxIdleTimeMS: 30000,
         serverSelectionTimeoutMS: 5000,
+        socketTimeoutMS: 45000,
       })
       .catch((err) => {
         globalThis._campusMongoosePromise = null;

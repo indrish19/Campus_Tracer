@@ -386,8 +386,8 @@ export class AdminService {
       ];
     }
 
-    const currentPage = Math.max(1, parseInt(page, 10));
-    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10)));
+    const currentPage = Math.max(1, parseInt(page, 10) || 1);
+    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
     const skip = (currentPage - 1) * perPage;
 
     const [students, totalCount] = await Promise.all([
@@ -500,8 +500,8 @@ export class AdminService {
     if (actorId) query.actorId = actorId;
     if (targetType) query.targetType = targetType;
 
-    const currentPage = Math.max(1, parseInt(page, 10));
-    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10)));
+    const currentPage = Math.max(1, parseInt(page, 10) || 1);
+    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
     const skip = (currentPage - 1) * perPage;
 
     const [logs, totalCount] = await Promise.all([
@@ -550,8 +550,8 @@ export class AdminService {
       _id: { $nin: activeStudentIds },
     };
 
-    const currentPage = Math.max(1, parseInt(page, 10));
-    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10)));
+    const currentPage = Math.max(1, parseInt(page, 10) || 1);
+    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
     const skip = (currentPage - 1) * perPage;
 
     const [inactiveStudents, totalCount] = await Promise.all([
@@ -1074,8 +1074,8 @@ export class AdminService {
       query.$or = [{ name: regex }, { username: regex }, { email: regex }, { department: regex }];
     }
 
-    const currentPage = Math.max(1, parseInt(page, 10));
-    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10)));
+    const currentPage = Math.max(1, parseInt(page, 10) || 1);
+    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
     const skip = (currentPage - 1) * perPage;
 
     const [faculty, totalCount] = await Promise.all([

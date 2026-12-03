@@ -11,6 +11,9 @@ import { logger } from "../../utils/logger.js";
 import { env } from "../../config/env.js";
 import { dispatchRepositorySync } from "../../queues/github.queue.js";
 
+const REPO_CACHE_TTL_MS = 5 * 60 * 1000;
+const repoVerifyCache = new Map();
+
 function parseRepoInput(input) {
   if (!input || typeof input !== "string") {
     throw new ApiError(400, "Repository input is required (owner/repo or GitHub URL)");
@@ -82,8 +85,8 @@ export class RepositoryService {
       query.$or = [{ isTracking: trackingBool }, { isTracked: trackingBool }];
     }
 
-    const currentPage = Math.max(1, parseInt(page, 10));
-    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10)));
+    const currentPage = Math.max(1, parseInt(page, 10) || 1);
+    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
     const skip = (currentPage - 1) * perPage;
 
     const sortOptions = {};
@@ -165,18 +168,25 @@ export class RepositoryService {
   }
 
   /**
-   * Verifies repository on GitHub and returns preview details
+   * Verifies repository on GitHub and returns preview details (cached 5 min with rate-limit fallback)
    */
   async verifyRepositoryInput(repoInput) {
     const { owner, repo } = parseRepoInput(repoInput);
+    const cacheKey = `${owner.toLowerCase()}/${repo.toLowerCase()}`;
+    const cached = repoVerifyCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
+    const serverToken = env.GITHUB_SERVER_TOKEN || process.env.GITHUB_SERVER_TOKEN || "";
 
     try {
       const headers = {
         Accept: "application/vnd.github.v3+json",
         "User-Agent": "GitHub-Insight-Campus",
       };
-      if (env.GITHUB_TOKEN) {
-        headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+      if (serverToken) {
+        headers.Authorization = `Bearer ${serverToken}`;
       }
 
       const response = await axios.get(`https://api.github.com/repos/${owner}/${repo}`, {
@@ -185,7 +195,7 @@ export class RepositoryService {
       });
 
       const d = response.data;
-      return {
+      const preview = {
         exists: true,
         githubRepoId: String(d.id),
         name: d.name,
@@ -205,11 +215,29 @@ export class RepositoryService {
         isPrivate: Boolean(d.private),
         isFork: Boolean(d.fork),
       };
+
+      if (repoVerifyCache.size >= 300) {
+        const oldestKey = repoVerifyCache.keys().next().value;
+        if (oldestKey) repoVerifyCache.delete(oldestKey);
+      }
+      repoVerifyCache.set(cacheKey, {
+        data: preview,
+        expiresAt: Date.now() + REPO_CACHE_TTL_MS,
+      });
+
+      return preview;
     } catch (err) {
-      if (err.response?.status === 404) {
+      const status = err.response?.status;
+      if ((status === 403 || status === 429) && cached?.data) {
+        return cached.data;
+      }
+      if (status === 404) {
         throw new ApiError(404, `Repository '${owner}/${repo}' was not found on GitHub. Verify ownership and visibility.`);
       }
-      throw new ApiError(err.response?.status || 500, `GitHub repository verification failed: ${err.message}`);
+      if (status === 403 || status === 429) {
+        throw new ApiError(429, "GitHub API rate limit reached while verifying repository. Please retry shortly.");
+      }
+      throw new ApiError(status || 502, `GitHub repository verification failed: ${err.message}`);
     }
   }
 

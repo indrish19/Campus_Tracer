@@ -7,7 +7,8 @@ class RateLimitManager {
   constructor() {
     this.cachedStatus = null;
     this.lastCheckedAt = 0;
-    this.cacheTtlMs = 15000; // 15 seconds memory cache
+    this.cacheTtlMs = 60000; // 60 seconds memory cache
+    this.dbSnapshotFreshMs = 5 * 60 * 1000; // Reuse DB snapshot within 5 minutes
   }
 
   /**
@@ -114,9 +115,9 @@ class RateLimitManager {
    */
   async checkRateLimit(minReserve = 100) {
     const status = await this.getLatestStatus();
-    const isExhausted = status.remaining < minReserve;
     const resetTime = new Date(status.resetAt).getTime();
     const waitMs = Math.max(0, resetTime - Date.now());
+    const isExhausted = status.remaining < minReserve && waitMs > 0;
 
     if (isExhausted) {
       logger.warn(

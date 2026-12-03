@@ -57,8 +57,8 @@ export class StudentsService {
       ];
     }
 
-    const currentPage = Math.max(1, parseInt(page, 10));
-    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10)));
+    const currentPage = Math.max(1, parseInt(page, 10) || 1);
+    const perPage = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
     const skip = (currentPage - 1) * perPage;
 
     const allowedSortFields = [

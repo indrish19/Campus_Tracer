@@ -5,7 +5,11 @@ import { logger } from "../utils/logger.js";
 export const connectDB = async () => {
   try {
     const conn = await mongoose.connect(env.MONGODB_URI, {
+      maxPoolSize: 20,
+      minPoolSize: 2,
+      maxIdleTimeMS: 30000,
       serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 45000,
     });
     logger.info(`MongoDB Atlas connected: ${conn.connection.host}`);
     return conn;

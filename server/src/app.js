@@ -10,6 +10,8 @@ import { ApiError } from "./utils/ApiError.js";
 import { asyncHandler } from "./utils/asyncHandler.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 import { authMiddleware } from "./middleware/auth.middleware.js";
+import { apiRateLimiter } from "./middleware/rateLimit.middleware.js";
+import * as syncController from "./modules/sync/sync.controller.js";
 import * as authController from "./modules/auth/auth.controller.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import studentRoutes from "./modules/students/students.routes.js";
@@ -140,7 +142,12 @@ app.get(
   })
 );
 
+// General API rate limiter across all /api routes (allows ~200 concurrent department users behind NAT)
+app.use("/api", apiRateLimiter);
+
 // API modules
+app.get("/api/sync/cron", syncController.runCronSync);
+app.get("/api/v1/sync/cron", syncController.runCronSync);
 app.use("/api/auth", authRoutes);
 app.use("/api/v1/auth", authRoutes);
 app.get("/api/v1/session", authMiddleware, authController.getMe);
