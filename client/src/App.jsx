@@ -1,60 +1,60 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Route, Routes, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import { api } from './services/api'
 import AppLayout from './components/layout/AppLayout'
-import LandingPage from './components/pages/LandingPage'
-import LoginPage from './components/pages/LoginPage'
-import RegisterStudentPage from './components/pages/RegisterStudentPage'
-import AdminStudentsPage from './components/pages/AdminStudentsPage'
-import AdminFacultyPage from './components/pages/AdminFacultyPage'
-import AdminAuditPage from './components/pages/AdminAuditPage'
-import StyleguidePage from './components/pages/StyleguidePage'
-import StudentDashboard from './components/pages/StudentDashboard'
-import FacultyDashboard from './components/pages/FacultyDashboard'
-import ContributionActivity from './components/ContributionActivity'
-import {
-  CollaborationPage,
-  FacultySkillsPage,
-  InsightsPage,
-  LeaderboardPage,
-  ProjectTrackerPage,
-  RoadmapPage,
-  WeeklyReportPage,
-} from './components/PhaseTenPages'
-import RepositoriesPage from './components/pages/RepositoriesPage'
-import RepositoryDetail from './components/pages/RepositoryDetailPage'
-import PullRequestsPage from './components/pages/PullRequestsPage'
-import IssuesPage from './components/pages/IssuesPage'
-import ContributorsPage from './components/pages/ContributorsPage'
-import RankingsPage from './components/pages/RankingsPage'
-import ActivityPage from './components/pages/ActivityPage'
-import AnalyticsPage from './components/pages/AnalyticsPage'
-import {
-  CommitsPage,
-  DirectoryPage,
-  StudentDetail,
-  ForbiddenPage,
-  NotFoundPage,
-} from './components/pages/InnerPages'
-import {
-  JourneyPage,
-  SkillsPage,
-  StudentProjects,
-  ProjectDetail,
-  FacultyProjects,
-  FacultyProjectDetail,
-  PortfolioPage,
-  PrivacyPage,
-  ConnectGithub,
-  PreferencesPage,
-  NotificationsPage,
-  SupportPage,
-  CohortsPage,
-  ReportsPage,
-  ClubPage,
-  AuditPage,
-} from './components/pages/FeaturePages'
 import './App.css'
+
+const lazyNamed = (importer, name) =>
+  lazy(() => importer().then((mod) => ({ default: mod[name] })))
+
+const LandingPage = lazy(() => import('./components/pages/LandingPage'))
+const LoginPage = lazy(() => import('./components/pages/LoginPage'))
+const RegisterStudentPage = lazy(() => import('./components/pages/RegisterStudentPage'))
+const AdminStudentsPage = lazy(() => import('./components/pages/AdminStudentsPage'))
+const AdminFacultyPage = lazy(() => import('./components/pages/AdminFacultyPage'))
+const AdminAuditPage = lazy(() => import('./components/pages/AdminAuditPage'))
+const StyleguidePage = lazy(() => import('./components/pages/StyleguidePage'))
+const StudentDashboard = lazy(() => import('./components/pages/StudentDashboard'))
+const FacultyDashboard = lazy(() => import('./components/pages/FacultyDashboard'))
+const RepositoriesPage = lazy(() => import('./components/pages/RepositoriesPage'))
+const RepositoryDetail = lazy(() => import('./components/pages/RepositoryDetailPage'))
+const PullRequestsPage = lazy(() => import('./components/pages/PullRequestsPage'))
+const IssuesPage = lazy(() => import('./components/pages/IssuesPage'))
+const ContributorsPage = lazy(() => import('./components/pages/ContributorsPage'))
+const RankingsPage = lazy(() => import('./components/pages/RankingsPage'))
+const ActivityPage = lazy(() => import('./components/pages/ActivityPage'))
+const AnalyticsPage = lazy(() => import('./components/pages/AnalyticsPage'))
+
+const loadPhaseTenPages = () => import('./components/PhaseTenPages')
+const CollaborationPage = lazyNamed(loadPhaseTenPages, 'CollaborationPage')
+const FacultySkillsPage = lazyNamed(loadPhaseTenPages, 'FacultySkillsPage')
+const InsightsPage = lazyNamed(loadPhaseTenPages, 'InsightsPage')
+const ProjectTrackerPage = lazyNamed(loadPhaseTenPages, 'ProjectTrackerPage')
+const RoadmapPage = lazyNamed(loadPhaseTenPages, 'RoadmapPage')
+const WeeklyReportPage = lazyNamed(loadPhaseTenPages, 'WeeklyReportPage')
+
+const loadInnerPages = () => import('./components/pages/InnerPages')
+const CommitsPage = lazyNamed(loadInnerPages, 'CommitsPage')
+const StudentDetail = lazyNamed(loadInnerPages, 'StudentDetail')
+const ForbiddenPage = lazyNamed(loadInnerPages, 'ForbiddenPage')
+const NotFoundPage = lazyNamed(loadInnerPages, 'NotFoundPage')
+
+const loadFeaturePages = () => import('./components/pages/FeaturePages')
+const JourneyPage = lazyNamed(loadFeaturePages, 'JourneyPage')
+const SkillsPage = lazyNamed(loadFeaturePages, 'SkillsPage')
+const StudentProjects = lazyNamed(loadFeaturePages, 'StudentProjects')
+const ProjectDetail = lazyNamed(loadFeaturePages, 'ProjectDetail')
+const FacultyProjects = lazyNamed(loadFeaturePages, 'FacultyProjects')
+const FacultyProjectDetail = lazyNamed(loadFeaturePages, 'FacultyProjectDetail')
+const PortfolioPage = lazyNamed(loadFeaturePages, 'PortfolioPage')
+const PrivacyPage = lazyNamed(loadFeaturePages, 'PrivacyPage')
+const ConnectGithub = lazyNamed(loadFeaturePages, 'ConnectGithub')
+const PreferencesPage = lazyNamed(loadFeaturePages, 'PreferencesPage')
+const NotificationsPage = lazyNamed(loadFeaturePages, 'NotificationsPage')
+const SupportPage = lazyNamed(loadFeaturePages, 'SupportPage')
+const CohortsPage = lazyNamed(loadFeaturePages, 'CohortsPage')
+const ReportsPage = lazyNamed(loadFeaturePages, 'ReportsPage')
+const ClubPage = lazyNamed(loadFeaturePages, 'ClubPage')
 
 function Loading() {
   return (
@@ -84,7 +84,8 @@ function GuardedShell({ session, setSession }) {
   return (
     <AppLayout session={session} setSession={setSession}>
       {({ notify }) => (
-        <Routes>
+        <Suspense fallback={<Loading />}>
+          <Routes>
           {/* Student Routes */}
           <Route path="/student" element={<StudentDashboard session={session} notify={notify} />} />
           <Route path="/student/activity" element={<ActivityPage role="student" notify={notify} />} />
@@ -174,7 +175,8 @@ function GuardedShell({ session, setSession }) {
           <Route path="/403" element={<ForbiddenPage />} />
           <Route path="/404" element={<NotFoundPage />} />
           <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       )}
     </AppLayout>
   )
@@ -215,7 +217,8 @@ export default function App() {
   if (session === undefined) return <Loading />
 
   return (
-    <Routes>
+    <Suspense fallback={<Loading />}>
+      <Routes>
       <Route
         path="/"
         element={
@@ -259,6 +262,7 @@ export default function App() {
           )
         }
       />
-    </Routes>
+      </Routes>
+    </Suspense>
   )
 }
