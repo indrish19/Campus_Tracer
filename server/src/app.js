@@ -67,34 +67,58 @@ app.use(
 // Cookie parser for JWT and session cookies
 app.use(cookieParser());
 
-// CORS configuration with exact FRONTEND_ORIGIN / campus origins and credentials support
+// CORS configuration with exact FRONTEND_ORIGIN, dynamic same-host matching, and Vercel preview support
 app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      const allowedOrigins = [
-        env.FRONTEND_ORIGIN,
-        env.CLIENT_URL,
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5000",
-        "http://127.0.0.1:5000",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-      ].filter(Boolean);
+  cors((req, callback) => {
+    const reqOrigin = req.headers.origin;
+    const corsConfig = {
+      credentials: true,
+      allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token", "Accept"],
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    };
 
-      if (
-        allowedOrigins.includes(origin) ||
-        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
-        /^https:\/\/github-tracer(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(origin)
-      ) {
-        return callback(null, origin);
-      }
-      return callback(new ApiError(403, `Origin '${origin}' is not permitted by CORS.`));
-    },
-    credentials: true,
-    allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token", "Accept"],
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    if (!reqOrigin) {
+      return callback(null, { ...corsConfig, origin: true });
+    }
+
+    const reqHost = req.get("x-forwarded-host") || req.get("host") || "";
+    const reqProto = req.get("x-forwarded-proto") || req.protocol || "https";
+    const sameHostOrigins = reqHost ? [`https://${reqHost}`, `http://${reqHost}`, `${reqProto}://${reqHost}`] : [];
+
+    const extraCors = (process.env.CORS_ORIGINS || "")
+      .split(",")
+      .map((s) => s.trim().replace(/\/+$/, ""))
+      .filter(Boolean);
+
+    const allowedOrigins = [
+      env.FRONTEND_ORIGIN,
+      env.CLIENT_URL,
+      process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "",
+      process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : "",
+      process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : "",
+      "https://campus-tracer.vercel.app",
+      "https://github-tracer.vercel.app",
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:5000",
+      "http://127.0.0.1:5000",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      ...sameHostOrigins,
+      ...extraCors,
+    ].filter(Boolean);
+
+    const isAllowed =
+      allowedOrigins.includes(reqOrigin) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(reqOrigin) ||
+      /^https:\/\/(?:github-tracer|campus-tracer)(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(reqOrigin);
+
+    if (isAllowed) {
+      return callback(null, { ...corsConfig, origin: reqOrigin });
+    }
+    return callback(new ApiError(403, `Origin '${reqOrigin}' is not permitted by CORS.`));
   })
 );
 
