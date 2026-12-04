@@ -326,7 +326,7 @@ export default function RegisterPage({ session, setSession }) {
       errors.fullName = 'Enter your full name (at least 2 characters).'
     }
     const cleanRoll = form.rollNo.trim().toUpperCase()
-    if (!/^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$/i.test(cleanRoll)) {
+    if (!/^[0-9]{2}[0-9A-Z]{5,12}$/i.test(cleanRoll)) {
       errors.rollNo = 'Enter a valid roll number (e.g. 24341A05C3, 24341A4231, or 24CS001).'
     }
     const cleanEmail = form.email.trim().toLowerCase()

@@ -19,7 +19,7 @@ import { rateLimitManager } from "../../services/rateLimitManager.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { githubService } from "../github/github.service.js";
 import { dispatchInitialSync } from "../../queues/github.queue.js";
-import { env } from "../../config/env.js";
+import { env, isValidCampusRollNumber } from "../../config/env.js";
 import { logger } from "../../utils/logger.js";
 
 export class AdminService {
@@ -681,18 +681,9 @@ export class AdminService {
           .string({ required_error: "Roll number is required" })
           .trim()
           .toUpperCase()
-          .refine(
-            (val) => {
-              const regex = new RegExp(
-                env.ROLL_NUMBER_REGEX || "^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$",
-                "i"
-              );
-              return regex.test(val);
-            },
-            {
-              message: `Roll number must match institution format (e.g. 24341A05C3 or 24CS001)`,
-            }
-          ),
+          .refine((val) => isValidCampusRollNumber(val), {
+            message: "Roll number must match institution format (e.g. 24341A05C3, 24341A4231, or 24CS001)",
+          }),
         fullName: z
           .string({ required_error: "Full name is required" })
           .trim()
@@ -1664,7 +1655,6 @@ export class AdminService {
     }
 
     // Rules
-    const rollRegex = new RegExp(env.ROLL_NUMBER_REGEX || "^[0-9]{2}[A-Z]{2}[0-9]{3}$");
     const allowedDomains = (Array.isArray(env.ALLOWED_EMAIL_DOMAINS)
       ? env.ALLOWED_EMAIL_DOMAINS
       : (env.ALLOWED_EMAIL_DOMAINS || "campus.edu,student.campus.edu,faculty.campus.edu").split(",")
@@ -1713,7 +1703,7 @@ export class AdminService {
       // Field validations
       if (!roll) {
         errors.push("Roll number is required");
-      } else if (!rollRegex.test(roll)) {
+      } else if (!isValidCampusRollNumber(roll)) {
         errors.push(`Roll number '${roll}' does not match institutional format`);
       }
 

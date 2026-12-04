@@ -80,3 +80,17 @@ export const env = Object.freeze({
   isProduction: process.env.NODE_ENV === "production",
   isDevelopment: process.env.NODE_ENV === "development",
 });
+
+export function isValidCampusRollNumber(raw) {
+  const clean = String(raw || "").trim().toUpperCase();
+  if (!clean) return false;
+  if (/^[0-9]{2}[0-9A-Z]{5,12}$/i.test(clean)) return true;
+  if (env.ROLL_NUMBER_REGEX) {
+    try {
+      return new RegExp(env.ROLL_NUMBER_REGEX, "i").test(clean);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}

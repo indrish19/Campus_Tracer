@@ -13,7 +13,7 @@ import { PendingRegistration } from "../../models/PendingRegistration.js";
 import { getRedisClient } from "../../config/redis.js";
 import { normalizeGithubHandle } from "../github/github.service.js";
 import { ApiError } from "../../utils/ApiError.js";
-import { env } from "../../config/env.js";
+import { env, isValidCampusRollNumber } from "../../config/env.js";
 import { encryptToken, decryptToken } from "../../utils/encryptToken.js";
 import { dispatchInitialSync } from "../../queues/github.queue.js";
 import { logger } from "../../utils/logger.js";
@@ -1243,10 +1243,6 @@ export class AuthService {
    */
   async startPendingRegistration(payload) {
     const { allowedEmailDomains } = await this.getPublicAuthConfig();
-    const rollRegex = new RegExp(
-      env.ROLL_NUMBER_REGEX || "^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$",
-      "i"
-    );
 
     const StartSchema = z
       .object({
@@ -1259,7 +1255,9 @@ export class AuthService {
           .string({ required_error: "Roll number is required" })
           .trim()
           .min(4, "Roll number is required")
-          .regex(rollRegex, "Invalid roll number format (e.g. 24341A05C3, 24341A4231, or 24CS001)"),
+          .refine((val) => isValidCampusRollNumber(val), {
+            message: "Invalid roll number format (e.g. 24341A05C3, 24341A4231, or 24CS001)",
+          }),
         email: z
           .string({ required_error: "College email is required" })
           .trim()
@@ -1520,7 +1518,6 @@ export class AuthService {
     }
 
     const { allowedEmailDomains, requireApproval } = await this.getPublicAuthConfig();
-    const rollRegex = new RegExp(env.ROLL_NUMBER_REGEX, "i");
 
     const RegisterSchema = z
       .object({
@@ -1533,7 +1530,9 @@ export class AuthService {
           .string({ required_error: "Roll number is required" })
           .trim()
           .min(4, "Roll number is required")
-          .regex(rollRegex, "Invalid roll number format (e.g. 24341A05C3 or 24CS001)"),
+          .refine((val) => isValidCampusRollNumber(val), {
+            message: "Invalid roll number format (e.g. 24341A05C3, 24341A4231, or 24CS001)",
+          }),
         email: z
           .string({ required_error: "College email is required" })
           .trim()
