@@ -1,9 +1,7 @@
-import React from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import {
   LayoutDashboard,
   Users,
-  UserPlus,
   GitBranch,
   GitCommit,
   GitPullRequest,
@@ -13,13 +11,10 @@ import {
   Activity,
   BarChart3,
   Sliders,
-  FolderKanban,
   Target,
   Network,
   FileText,
   Bell,
-  ShieldCheck,
-  FileCheck,
   Settings,
   LogOut,
   Compass,
@@ -31,80 +26,36 @@ export default function AppSidebar({ session, mobileOpen, onCloseMobile, onSignO
   const { sidebarCollapsed } = useUiStore()
   const role = session?.user?.role || 'student'
   const isStudent = role === 'student'
-  const isAdmin = role === 'admin'
-  const homePath = isStudent ? '/student' : '/faculty'
+  const homePath = isStudent ? '/student/home' : '/admin/dashboard'
 
-  // Admin Navigation Items (exact reference order + existing extra items)
+  // Admin / Faculty Cohort Monitoring Navigation (Part 3)
   const adminNavItems = [
-    { label: 'Dashboard', to: '/faculty', icon: LayoutDashboard, end: true },
+    { label: 'Dashboard', to: '/admin/dashboard', icon: LayoutDashboard, end: true },
     { label: 'Students', to: '/admin/students', icon: Users },
-    { label: 'Register Student', to: '/admin/students/new', icon: UserPlus, badge: 'Sync' },
-    { label: 'Repositories', to: '/faculty/repositories', icon: GitBranch },
-    { label: 'Commits', to: '/faculty/commits', icon: GitCommit },
-    { label: 'Pull Requests', to: '/faculty/pull-requests', icon: GitPullRequest },
-    { label: 'Issues', to: '/faculty/issues', icon: CircleDot },
-    { label: 'Contributors', to: '/faculty/contributors', icon: Award },
-    { label: 'Rankings', to: '/faculty/rankings', icon: Trophy, badge: 'Score' },
-    { label: 'Activity', to: '/faculty/activity', icon: Activity },
-    { label: 'Analytics', to: '/faculty/analytics', icon: BarChart3 },
-    { label: 'Settings', to: '/faculty/settings', icon: Sliders },
-    // Existing extra items preserved
-    { label: 'Contribution Graph', to: '/faculty/activity', icon: Activity },
-    { label: 'Projects', to: '/faculty/projects', icon: FolderKanban },
-    { label: 'Milestones', to: '/faculty/project-tracker', icon: Target },
-    { label: 'Leaderboard', to: '/faculty/leaderboard', icon: Trophy },
-    { label: 'Skills', to: '/faculty/skills', icon: Network },
-    { label: 'Reports', to: '/faculty/reports', icon: FileText },
-    { label: 'Notifications', to: '/faculty/notifications', icon: Bell },
-    { label: 'Faculty Management', to: '/admin/faculty', icon: ShieldCheck },
-    { label: 'Admin & Audit', to: '/admin/audit', icon: FileCheck },
+    { label: 'Repositories', to: '/admin/repositories', icon: GitBranch },
+    { label: 'Commits', to: '/admin/commits', icon: GitCommit },
+    { label: 'Pull Requests', to: '/admin/pull-requests', icon: GitPullRequest },
+    { label: 'Issues', to: '/admin/issues', icon: CircleDot },
+    { label: 'Rankings', to: '/admin/rankings', icon: Trophy },
+    { label: 'Analytics', to: '/admin/analytics', icon: BarChart3 },
+    { label: 'Reports', to: '/admin/reports', icon: FileText },
+    { label: 'Alerts', to: '/admin/alerts', icon: Bell },
+    { label: 'Sync Manager', to: '/admin/sync', icon: Activity },
+    { label: 'Settings', to: '/admin/settings', icon: Sliders },
   ]
 
-  // Faculty Navigation Items (exact reference order + existing extra items)
-  const facultyNavItems = [
-    { label: 'Dashboard', to: '/faculty', icon: LayoutDashboard, end: true },
-    { label: 'Students', to: '/faculty/students', icon: Users },
-    { label: 'Repositories', to: '/faculty/repositories', icon: GitBranch },
-    { label: 'Commits', to: '/faculty/commits', icon: GitCommit },
-    { label: 'Pull Requests', to: '/faculty/pull-requests', icon: GitPullRequest },
-    { label: 'Issues', to: '/faculty/issues', icon: CircleDot },
-    { label: 'Contributors', to: '/faculty/contributors', icon: Award },
-    { label: 'Rankings', to: '/faculty/rankings', icon: Trophy, badge: 'Score' },
-    { label: 'Activity', to: '/faculty/activity', icon: Activity },
-    { label: 'Analytics', to: '/faculty/analytics', icon: BarChart3 },
-    { label: 'Settings', to: '/faculty/settings', icon: Sliders },
-    // Existing extra items preserved
-    { label: 'Contribution Graph', to: '/faculty/activity', icon: Activity },
-    { label: 'Projects', to: '/faculty/projects', icon: FolderKanban },
-    { label: 'Milestones', to: '/faculty/project-tracker', icon: Target },
-    { label: 'Leaderboard', to: '/faculty/leaderboard', icon: Trophy },
-    { label: 'Skills', to: '/faculty/skills', icon: Network },
-    { label: 'Reports', to: '/faculty/reports', icon: FileText },
-    { label: 'Notifications', to: '/faculty/notifications', icon: Bell },
-    { label: 'Audit Logs', to: '/faculty/audit-log', icon: FileCheck },
-  ]
-
-  // Student Navigation Items (exact reference subset order)
+  // Student Personal Navigation (Part 4: Simple, personal, strictly max 7 sidebar items)
   const studentNavItems = [
-    { label: 'Dashboard', to: '/student', icon: LayoutDashboard, end: true },
+    { label: 'My Dashboard', to: '/student/home', icon: LayoutDashboard, end: true },
+    { label: 'Contribution Graph', to: '/student/contributions', icon: Target },
     { label: 'My Repositories', to: '/student/repositories', icon: GitBranch },
-    { label: 'Commits', to: '/student/commits', icon: GitCommit },
-    { label: 'Pull Requests', to: '/student/pull-requests', icon: GitPullRequest },
-    { label: 'Issues', to: '/student/issues', icon: CircleDot },
-    { label: 'Contributors', to: '/student/contributors', icon: Award },
-    { label: 'Rankings', to: '/student/rankings', icon: Trophy, badge: 'Score' },
-    { label: 'Contribution Graph', to: '/student/activity', icon: Activity },
-    { label: 'Projects', to: '/student/projects', icon: FolderKanban },
-    { label: 'Milestones', to: '/student/project-tracker', icon: Target },
+    { label: 'My Activity', to: '/student/activity', icon: Activity },
+    { label: 'My Skills', to: '/student/skills', icon: Network },
     { label: 'Leaderboard', to: '/student/leaderboard', icon: Trophy },
-    { label: 'Skills', to: '/student/skills', icon: Network },
-    { label: 'Reports', to: '/student/weekly-report', icon: FileText },
-    { label: 'Notifications', to: '/student/notifications', icon: Bell },
-    { label: 'Activity', to: '/student/activity', icon: Activity },
-    { label: 'Analytics', to: '/student/analytics', icon: BarChart3 },
+    { label: 'Achievements', to: '/student/achievements', icon: Award },
   ]
 
-  const navItems = isStudent ? studentNavItems : isAdmin ? adminNavItems : facultyNavItems
+  const navItems = isStudent ? studentNavItems : adminNavItems
 
   const sidebarContent = (
     <div className="flex flex-col h-full select-none font-sans text-text overflow-hidden">
@@ -214,15 +165,15 @@ export default function AppSidebar({ session, mobileOpen, onCloseMobile, onSignO
         )}
 
         <NavLink
-          to={isStudent ? '/student/preferences' : '/faculty/preferences'}
+          to={isStudent ? '/student/settings' : '/admin/settings'}
           onClick={onCloseMobile}
-          title={sidebarCollapsed ? 'Preferences' : undefined}
+          title={sidebarCollapsed ? (isStudent ? 'Profile & Settings' : 'Settings') : undefined}
           className={`flex items-center ${
             sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-3'
           } py-1.5 rounded-[8px] font-body text-xs font-medium text-text-muted hover:text-text hover:bg-surface-2 transition-colors`}
         >
           <Settings className="w-3.5 h-3.5 shrink-0" />
-          {!sidebarCollapsed && <span className="whitespace-nowrap">Preferences</span>}
+          {!sidebarCollapsed && <span className="whitespace-nowrap">{isStudent ? 'Profile & Settings' : 'Settings'}</span>}
         </NavLink>
 
         <button
@@ -269,20 +220,20 @@ export default function AppSidebar({ session, mobileOpen, onCloseMobile, onSignO
 export function MobileTabBar({ role }) {
   const isStudent = role === 'student'
   const studentTabs = [
-    { label: 'Home', to: '/student', icon: LayoutDashboard },
-    { label: 'Activity', to: '/student/activity', icon: Activity },
+    { label: 'Home', to: '/student/home', icon: LayoutDashboard },
+    { label: 'Graph', to: '/student/contributions', icon: Target },
     { label: 'Repos', to: '/student/repositories', icon: GitBranch },
-    { label: 'Projects', to: '/student/projects', icon: FolderKanban },
-    { label: 'Leaderboard', to: '/student/leaderboard', icon: Trophy },
+    { label: 'Activity', to: '/student/activity', icon: Activity },
+    { label: 'Badges', to: '/student/achievements', icon: Award },
   ]
   const tabs = isStudent
     ? studentTabs
     : [
-        { label: 'Home', to: '/faculty', icon: LayoutDashboard },
-        { label: 'Students', to: '/faculty/students', icon: Users },
-        { label: 'Activity', to: '/faculty/activity', icon: Activity },
-        { label: 'Projects', to: '/faculty/projects', icon: FolderKanban },
-        { label: 'Rankings', to: '/faculty/leaderboard', icon: Trophy },
+        { label: 'Home', to: '/admin/dashboard', icon: LayoutDashboard },
+        { label: 'Students', to: '/admin/students', icon: Users },
+        { label: 'Analytics', to: '/admin/analytics', icon: BarChart3 },
+        { label: 'Alerts', to: '/admin/alerts', icon: Bell },
+        { label: 'Sync', to: '/admin/sync', icon: Activity },
       ]
 
   return (
@@ -293,7 +244,7 @@ export function MobileTabBar({ role }) {
           <NavLink
             key={tab.to}
             to={tab.to}
-            end={tab.to === '/student' || tab.to === '/faculty'}
+            end={tab.to === '/student/home' || tab.to === '/admin/dashboard'}
             className={({ isActive }) =>
               `flex flex-col items-center justify-center gap-1 py-1 px-2.5 rounded-lg text-caption font-body font-medium transition-colors ${
                 isActive ? 'text-text font-bold' : 'text-text-muted hover:text-text'

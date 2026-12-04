@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Search, X, ArrowRight, ShieldCheck, Check } from 'lucide-react'
+import { ShieldCheck } from 'lucide-react'
 import AppNavbar from './AppNavbar'
 import AppSidebar, { MobileTabBar } from './AppSidebar'
 import QuickSearchModal from './QuickSearchModal'
@@ -24,11 +24,43 @@ export default function AppLayout({ session, setSession, children }) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [privacyOpen, setPrivacyOpen] = useState(false)
   const [toastMessage, setToastMessage] = useState('')
-  const [searchQuery, setSearchQuery] = useState('')
+  const notifyTimerRef = useRef(null)
   const { theme } = useUiStore()
 
   const role = session?.user?.role || 'student'
   const isStudent = role === 'student'
+
+  const notify = useCallback((msg) => {
+    setToastMessage(msg)
+    if (notifyTimerRef.current) window.clearTimeout(notifyTimerRef.current)
+    notifyTimerRef.current = window.setTimeout(() => setToastMessage(''), 3500)
+  }, [])
+
+  // Show post-login role toast (if redirected across tabs) and handle session expiry
+  useEffect(() => {
+    let tid
+    try {
+      const pendingToast = sessionStorage.getItem('campus_login_toast')
+      if (pendingToast) {
+        sessionStorage.removeItem('campus_login_toast')
+        tid = window.setTimeout(() => {
+          notify(pendingToast)
+        }, 0)
+      }
+    } catch {
+      // ignore sessionStorage access errors
+    }
+
+    const onExpired = () => {
+      setSession(null)
+      navigate('/login?expired=1', { replace: true })
+    }
+    window.addEventListener('campus-session-expired', onExpired)
+    return () => {
+      if (tid) window.clearTimeout(tid)
+      window.removeEventListener('campus-session-expired', onExpired)
+    }
+  }, [navigate, setSession, notify])
 
   // Global Ctrl+K shortcut
   useEffect(() => {
@@ -46,16 +78,12 @@ export default function AppLayout({ session, setSession, children }) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
-  const notify = (msg) => {
-    setToastMessage(msg)
-    window.clearTimeout(notify.timer)
-    notify.timer = window.setTimeout(() => setToastMessage(''), 3500)
-  }
-
   const handleSignOut = async () => {
     try {
       await api.signOut()
-    } catch (_) {}
+    } catch {
+      // ignore sign-out transport errors
+    }
     setSession(null)
     navigate('/login')
   }
@@ -63,44 +91,36 @@ export default function AppLayout({ session, setSession, children }) {
   // Quick navigation pages for Command Palette
   const searchablePages = isStudent
     ? [
-        { label: 'Dashboard', to: '/student' },
-        { label: 'Contribution Activity', to: '/student/activity' },
-        { label: 'Growth Journey', to: '/student/journey' },
-        { label: 'Skills & Evidence', to: '/student/skills' },
+        { label: 'My Dashboard', to: '/student/home' },
+        { label: 'Contribution Graph', to: '/student/contributions' },
         { label: 'My Repositories', to: '/student/repositories' },
-        { label: 'Projects & Milestones', to: '/student/projects' },
-        { label: 'Project Progress Tracker', to: '/student/project-tracker' },
-        { label: 'Developer Leaderboard', to: '/student/leaderboard' },
-        { label: 'AI Developer Insights', to: '/student/insights' },
-        { label: 'Weekly Report', to: '/student/weekly-report' },
-        { label: 'Recent Commits', to: '/student/commits' },
-        { label: 'Portfolio Showcase', to: '/student/portfolio' },
+        { label: 'My Activity', to: '/student/activity' },
+        { label: 'My Skills', to: '/student/skills' },
+        { label: 'Leaderboard', to: '/student/leaderboard' },
+        { label: 'Achievements', to: '/student/achievements' },
+        { label: 'Profile & Settings', to: '/student/settings' },
         { label: 'Data Passport', to: '/student/data-passport' },
-        { label: 'Preferences', to: '/student/preferences' },
       ]
     : [
-        { label: 'Faculty Overview', to: '/faculty' },
-        { label: 'Student Directory', to: '/faculty/students' },
-        { label: 'Department Activity', to: '/faculty/activity' },
-        { label: 'Department Projects', to: '/faculty/projects' },
-        { label: 'Project Tracker Kanban', to: '/faculty/project-tracker' },
-        { label: 'Leaderboard', to: '/faculty/leaderboard' },
-        { label: 'Skills Matrix', to: '/faculty/skills' },
-        { label: 'Department Reports', to: '/faculty/reports' },
-        { label: 'Weekly Review', to: '/faculty/weekly-report' },
-        { label: 'Support Radar', to: '/faculty/support-radar' },
-        { label: 'Cohort Comparison', to: '/faculty/cohorts' },
-        { label: 'Privacy Audit Log', to: '/faculty/audit-log' },
-        { label: 'Preferences', to: '/faculty/preferences' },
+        { label: 'Admin Dashboard', to: '/admin/dashboard' },
+        { label: 'Students Directory', to: '/admin/students' },
+        { label: 'Repositories', to: '/admin/repositories' },
+        { label: 'Commits', to: '/admin/commits' },
+        { label: 'Pull Requests', to: '/admin/pull-requests' },
+        { label: 'Issues', to: '/admin/issues' },
+        { label: 'Rankings & Weights', to: '/admin/rankings' },
+        { label: 'Cohort Analytics', to: '/admin/analytics' },
+        { label: 'Reports', to: '/admin/reports' },
+        { label: 'Inactivity Alerts', to: '/admin/alerts' },
+        { label: 'Sync Manager', to: '/admin/sync' },
+        { label: 'Admin Settings', to: '/admin/settings' },
       ]
 
-  const filteredPages = searchablePages.filter((p) =>
-    p.label.toLowerCase().includes(searchQuery.toLowerCase())
-  )
-
+  void searchablePages
   return (
     <div
       data-theme={theme}
+      data-role={role}
       className="relative min-h-screen bg-bg text-text flex flex-col font-sans overflow-x-hidden"
     >
       {/* Skip to Main Content Link for Keyboard Accessibility */}
@@ -187,36 +207,36 @@ export default function AppLayout({ session, setSession, children }) {
         title="Who can see my data"
         subtitle="Role-based visibility & privacy overview"
       >
-        <div className="flex flex-col gap-4 text-sm font-sans text-white/80">
+        <div className="flex flex-col gap-4 text-sm font-sans text-text-muted">
           <p>
             Your student profile strictly isolates your GitHub metrics. Repositories
             are included only when explicitly selected by you.
           </p>
 
-          <div className="flex flex-col gap-2.5 p-3.5 rounded-[10px] bg-white/[0.06] border border-white/10">
-            <div className="flex items-center gap-2 text-white font-semibold text-xs uppercase tracking-wider">
+          <div className="flex flex-col gap-2.5 p-3.5 rounded-[10px] bg-surface-2/80 border border-border-subtle">
+            <div className="flex items-center gap-2 text-text font-semibold text-xs uppercase tracking-wider">
               <ShieldCheck className="w-4 h-4 text-[#34d399]" />
               <span>Assigned Mentors</span>
             </div>
-            <p className="text-xs text-white/70">
+            <p className="text-xs text-text-muted">
               Can view your profile, milestone deliverables, and selected projects.
             </p>
           </div>
 
-          <div className="flex flex-col gap-2.5 p-3.5 rounded-[10px] bg-white/[0.06] border border-white/10">
-            <div className="flex items-center gap-2 text-white font-semibold text-xs uppercase tracking-wider">
+          <div className="flex flex-col gap-2.5 p-3.5 rounded-[10px] bg-surface-2/80 border border-border-subtle">
+            <div className="flex items-center gap-2 text-text font-semibold text-xs uppercase tracking-wider">
               <ShieldCheck className="w-4 h-4 text-[#fbbf24]" />
               <span>Department Coordinators</span>
             </div>
-            <p className="text-xs text-white/70">
+            <p className="text-xs text-text-muted">
               Can view aggregate batch trends, attendance rates, and weekly reports.
             </p>
           </div>
 
           <Link
-            to={isStudent ? '/student/data-passport' : '/faculty/audit-log'}
+            to={isStudent ? '/student/settings' : '/admin/settings'}
             onClick={() => setPrivacyOpen(false)}
-            className="mt-2 inline-flex items-center justify-center font-bold text-xs py-2.5 px-4 rounded-[6px] border border-white/40 hover:bg-white hover:text-[#c8102e] transition-colors text-white"
+            className="mt-2 inline-flex items-center justify-center font-bold text-xs py-2.5 px-4 rounded-[6px] border border-border-strong hover:bg-accent hover:text-white hover:border-accent transition-colors text-text"
           >
             Review Full Data Passport
           </Link>

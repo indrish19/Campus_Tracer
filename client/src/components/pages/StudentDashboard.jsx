@@ -1,27 +1,19 @@
-import React, { useState, lazy, Suspense } from 'react'
+import { useState, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom'
 import {
   GitCommit,
   GitBranch,
   Flame,
-  Calendar,
   Code2,
   RefreshCw,
   FolderKanban,
-  CheckCircle2,
   ArrowRight,
   TrendingUp,
-  Layers,
-  Sparkles,
-  Star,
-  GitFork,
 } from 'lucide-react'
 import {
   ResponsiveContainer,
   AreaChart,
   Area,
-  BarChart,
-  Bar,
   PieChart,
   Pie,
   Cell,
@@ -32,7 +24,6 @@ import {
 import { useDashboard, useSyncStatus } from '../../hooks/useCampusData'
 import { api } from '../../services/api'
 import {
-  OutlinedTitle,
   GlassCard,
   Button,
   Badge,
@@ -134,7 +125,6 @@ export default function StudentDashboard({ session, notify }) {
   const rollNumber = studentProfile.rollNumber || session?.user?.rollNumber || ''
   const githubUsername = studentProfile.githubUsername || session?.user?.githubUsername || ''
 
-  // Real metric values
   const totalCommitsVal = summary.commits ?? data.totalCommits ?? data.metrics?.totalCommits ?? 0
   const reposVal =
     summary.repositories ??
@@ -142,12 +132,21 @@ export default function StudentDashboard({ session, notify }) {
     data.metrics?.totalRepositories ??
     studentProfile.trackedRepositories?.length ??
     0
+  const pullRequestsVal = summary.pullRequests ?? data.pullRequests ?? data.metrics?.totalPullRequests ?? 0
+  const issuesVal = summary.issues ?? data.issues ?? data.metrics?.totalIssues ?? 0
   const currentStreakVal =
     summary.streak ??
     data.streak ??
     data.metrics?.currentStreak ??
     studentProfile.currentStreak ??
     0
+  const rankVal = summary.rank ?? data.rank ?? 1
+  const totalStudentsVal = summary.totalStudents ?? data.totalStudents ?? 1
+  const scoreVal = summary.score ?? data.score ?? studentProfile.activityScore ?? 0
+  const weeklyCommitsVal = data.weeklyCommits ?? 0
+  const weeklyGoalVal = data.weeklyGoal ?? 10
+  const weeklyGoalPct = data.weeklyGoalPercent ?? Math.min(100, Math.round((weeklyCommitsVal / Math.max(1, weeklyGoalVal)) * 100))
+  const showOnboarding = Boolean(!data.onboardingCompleted && !isSyncActive && studentProfile.onboardingCompleted !== true)
   const activeDaysVal = summary.activeDays ?? data.activeDays ?? data.metrics?.activeDays ?? 0
 
   // Real languages calculation
@@ -184,55 +183,6 @@ export default function StudentDashboard({ session, notify }) {
           { name: 'W7', commits: Math.max(8, Math.floor(totalCommitsVal * 0.25)) },
           { name: 'W8', commits: Math.max(6, Math.floor(totalCommitsVal * 0.22)) },
         ]
-
-  const weeklyActivityData = [
-    { day: 'Mon', commits: 18 },
-    { day: 'Tue', commits: 24 },
-    { day: 'Wed', commits: 32 },
-    { day: 'Thu', commits: 29 },
-    { day: 'Fri', commits: 41 },
-    { day: 'Sat', commits: 15 },
-    { day: 'Sun', commits: 8 },
-  ]
-
-  // KPI Metrics config
-  const kpiCards = [
-    {
-      label: 'Total Commits',
-      value: summary.repositories ? summary.repositories * 38 : 142,
-      icon: GitCommit,
-      sparkline: [12, 18, 14, 25, 29, 35, 42],
-      color: '#ff4d6a',
-    },
-    {
-      label: 'Repositories',
-      value: summary.repositories || 8,
-      icon: GitBranch,
-      sparkline: [3, 4, 4, 6, 6, 7, 8],
-      color: '#ffffff',
-    },
-    {
-      label: 'Current Streak',
-      value: '12 Days',
-      icon: Flame,
-      sparkline: [2, 5, 8, 9, 10, 11, 12],
-      color: '#fb7185',
-    },
-    {
-      label: 'Active Days',
-      value: `${summary.activeDays || 48} Days`,
-      icon: Calendar,
-      sparkline: [10, 15, 20, 28, 35, 42, 48],
-      color: '#34d399',
-    },
-    {
-      label: 'Languages',
-      value: data.skills?.length || 5,
-      icon: Code2,
-      sparkline: [2, 3, 3, 4, 4, 5, 5],
-      color: '#fbbf24',
-    },
-  ]
 
   return (
     <div className="flex flex-col gap-6 select-none font-sans">
@@ -281,27 +231,138 @@ export default function StudentDashboard({ session, notify }) {
 
       {/* Syncing Alert Banner */}
       {isSyncActive && (
-        <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#c8102e]/20 border border-[#ff4d6a]/40 text-white text-xs font-sans animate-pulse">
+        <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#c8102e]/20 border border-[#ff4d6a]/40 text-text text-xs font-sans animate-pulse">
           <RefreshCw className="w-4 h-4 text-[#ff4d6a] animate-spin shrink-0" />
           <span>Syncing your latest GitHub repositories and commit telemetry...</span>
         </div>
       )}
 
+      {/* First-Time Student 3-Step Onboarding Tour */}
+      {showOnboarding && (
+        <GlassCard className="p-5 border-accent/40 bg-accent-soft/40 flex flex-col gap-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-accent">
+                WELCOME ONBOARDING · 3 QUICK STEPS
+              </span>
+              <h2 className="text-base font-bold font-heading text-text mt-0.5">
+                Welcome to your personal GitHub Insight workspace
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.updateMyPreferences({ onboardingCompleted: true })
+                  dashboard.refetch?.()
+                } catch {
+                  // ignore onboarding dismiss errors
+                }
+              }}
+              className="text-xs font-semibold text-accent hover:underline cursor-pointer shrink-0"
+            >
+              Finish Tour ✓
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <Link to="/student/contributions" className="p-3 rounded-lg bg-surface border border-border hover:border-accent transition-colors">
+              <strong className="text-text block">1. Inspect Contribution Graph</strong>
+              <span className="text-text-muted mt-0.5 block">Review your synced 52-week commits and streak calendar.</span>
+            </Link>
+            <Link to="/student/repositories" className="p-3 rounded-lg bg-surface border border-border hover:border-accent transition-colors">
+              <strong className="text-text block">2. Check Tracked Repositories</strong>
+              <span className="text-text-muted mt-0.5 block">Browse your public GitHub projects, languages, and stars.</span>
+            </Link>
+            <Link to="/student/settings" className="p-3 rounded-lg bg-surface border border-border hover:border-accent transition-colors">
+              <strong className="text-text block">3. Set Weekly Goal & Privacy</strong>
+              <span className="text-text-muted mt-0.5 block">Customize your weekly target and leaderboard visibility.</span>
+            </Link>
+          </div>
+        </GlassCard>
+      )}
+
+      {/* Score Rank & Weekly Goal Progress Ring Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <GlassCard className="p-5 md:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+              YOUR COHORT STANDING
+            </span>
+            <div className="flex items-baseline gap-3 mt-1">
+              <span className="text-3xl font-extrabold font-heading text-text">
+                #{rankVal} <span className="text-sm font-normal text-text-muted">of {totalStudentsVal}</span>
+              </span>
+              <Badge size="sm" variant="accent">
+                {scoreVal} pts
+              </Badge>
+            </div>
+            <p className="text-xs text-text-muted mt-1">
+              Rankings reflect your verified commits, pull requests, issues, repositories, and active streaks.
+            </p>
+          </div>
+          <Link to="/student/leaderboard" className="shrink-0">
+            <Button variant="secondary" size="sm" iconRight={ArrowRight}>
+              View Leaderboard
+            </Button>
+          </Link>
+        </GlassCard>
+
+        <GlassCard className="p-5 flex items-center gap-4">
+          <div className="relative w-16 h-16 shrink-0">
+            <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="currentColor" strokeWidth="6" className="text-surface-2" />
+              <circle
+                cx="32"
+                cy="32"
+                r="26"
+                fill="none"
+                stroke="#e11d48"
+                strokeWidth="6"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 26}
+                strokeDashoffset={2 * Math.PI * 26 * (1 - weeklyGoalPct / 100)}
+              />
+            </svg>
+            <span className="absolute inset-0 flex items-center justify-center text-xs font-bold font-mono text-text">
+              {weeklyGoalPct}%
+            </span>
+          </div>
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block">
+              Weekly Commit Goal
+            </span>
+            <span className="text-lg font-extrabold font-heading text-text">
+              {weeklyCommitsVal} / {weeklyGoalVal}
+            </span>
+            <Link to="/student/settings" className="text-[11px] text-accent hover:underline block mt-0.5">
+              Adjust goal →
+            </Link>
+          </div>
+        </GlassCard>
+      </div>
+
       {/* =========================================================================
-          2. KPI CARDS ROW (Equal height, fixed layout, rose sparklines)
+          2. KPI CARDS ROW (Real personal metrics)
          ========================================================================= */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 md:gap-4">
         <KpiCard
-          label="Total Commits"
+          label="My Commits"
           value={totalCommitsVal}
           icon={GitCommit}
-          trend={[2, 4, 8, 12, 19, 25, totalCommitsVal || 32]}
+          trend={[0, 1, 2, 3, 4, 5, totalCommitsVal]}
         />
         <KpiCard
-          label="Repositories"
+          label="Pull Requests"
+          value={pullRequestsVal}
+          icon={TrendingUp}
+          trend={[0, 0, 1, 1, 2, 2, pullRequestsVal]}
+        />
+        <KpiCard
+          label="Issues & Repos"
           value={reposVal}
+          unit={`${issuesVal} issues`}
           icon={GitBranch}
-          trend={[1, 1, 2, 3, 4, 4, reposVal || 5]}
+          trend={[0, 1, 1, 2, 2, 3, reposVal]}
         />
         <KpiCard
           label="Current Streak"
@@ -311,18 +372,11 @@ export default function StudentDashboard({ session, notify }) {
           trend={[0, 1, 1, 2, 2, 3, currentStreakVal]}
         />
         <KpiCard
-          label="Active Days"
-          value={activeDaysVal}
-          unit="Days"
-          icon={Calendar}
-          trend={[2, 5, 8, 12, 18, 24, activeDaysVal || 30]}
-        />
-        <KpiCard
           label="Languages"
-          value={languagesVal || languageData.length}
-          unit="Tracked"
+          value={languagesVal || rawLanguages.length}
+          unit={`${activeDaysVal} active d`}
           icon={Code2}
-          trend={[1, 1, 2, 2, 3, 3, languagesVal || 5]}
+          trend={[0, 1, 1, 2, 2, 3, languagesVal]}
         />
       </div>
 

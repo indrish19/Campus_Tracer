@@ -96,11 +96,27 @@ export default function AppNavbar({
 
         {/* Small Brand visible on mobile */}
         <Link
-          to={isStudent ? '/student' : '/faculty'}
+          to={isStudent ? '/student/home' : '/admin/dashboard'}
           className="md:hidden font-extrabold text-base font-sans tracking-tight text-text"
         >
           GitHub Insight<span className="text-accent">.</span>
         </Link>
+
+        {/* Distinct Role Portal Badge */}
+        <span
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-[0.1em] border shrink-0"
+          style={{
+            backgroundColor: 'var(--role-badge-bg)',
+            color: 'var(--role-badge-text)',
+            borderColor: 'var(--role-badge-border)',
+          }}
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full"
+            style={{ backgroundColor: 'var(--role-badge-text)' }}
+          />
+          <span>{user.role?.toUpperCase() || 'STUDENT'}</span>
+        </span>
       </div>
 
       {/* Center Quick Search Trigger (Ctrl+K) */}
@@ -111,7 +127,9 @@ export default function AppNavbar({
         >
           <div className="flex items-center gap-2">
             <Search className="w-3.5 h-3.5 text-text-muted" />
-            <span className="truncate">Quick Search students, repos, commits, PRs...</span>
+            <span className="truncate">
+              {isStudent ? 'Search my repos, skills, badges...' : 'Quick Search students, repos, commits, PRs...'}
+            </span>
           </div>
           <kbd className="px-1.5 py-0.5 rounded bg-surface text-[11px] font-mono text-text-muted border border-border shrink-0">
             Ctrl K
@@ -267,21 +285,21 @@ export default function AppNavbar({
               </div>
 
               <Link
-                to={isStudent ? '/student/preferences' : '/faculty/preferences'}
+                to={isStudent ? '/student/settings' : '/admin/settings'}
                 onClick={() => setAccountMenuOpen(false)}
                 className="flex items-center gap-2 px-3 py-2 rounded-[6px] hover:bg-surface-2 text-text"
               >
                 <Settings className="w-3.5 h-3.5 text-text-muted" />
-                <span>Preferences</span>
+                <span>{isStudent ? 'Profile & Settings' : 'Settings'}</span>
               </Link>
 
               <Link
-                to={isStudent ? '/student/data-passport' : '/faculty/audit-log'}
+                to={isStudent ? '/student/data-passport' : '/admin/settings?tab=audit'}
                 onClick={() => setAccountMenuOpen(false)}
                 className="flex items-center gap-2 px-3 py-2 rounded-[6px] hover:bg-surface-2 text-text"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-text-muted" />
-                <span>Data Passport</span>
+                <span>{isStudent ? 'Data Passport' : 'Audit Logs'}</span>
               </Link>
 
               <div className="border-t border-border my-1" />

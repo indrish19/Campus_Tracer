@@ -158,6 +158,52 @@ export const api = {
       adapter.downloadExport(options)
     }
   },
+  getAuthConfig: () =>
+    adapter.getAuthConfig
+      ? adapter.getAuthConfig()
+      : Promise.resolve({
+          allowedEmailDomains: ['gmrit.edu.in', 'campus.edu'],
+          requireApproval: false,
+          departments: ['CSE', 'ECE', 'EEE', 'MECH', 'CIVIL', 'IT', 'AIDS', 'CSBS'],
+          batches: ['2024-2028', '2023-2027', '2022-2026', '2025-2029'],
+          rollNumberExample: '24341A05C3',
+        }),
+  getGithubRegisterStatus: () =>
+    adapter.getGithubRegisterStatus ? adapter.getGithubRegisterStatus() : Promise.resolve({ verified: false, github: null }),
+  clearGithubRegisterSession: () =>
+    adapter.clearGithubRegisterSession ? adapter.clearGithubRegisterSession() : Promise.resolve({ ok: true }),
+  forgotPassword: (identifier) =>
+    adapter.forgotPassword ? adapter.forgotPassword(identifier) : Promise.resolve({ message: 'Reset instructions sent.' }),
+  resetPassword: (payload) =>
+    adapter.resetPassword ? adapter.resetPassword(payload) : Promise.resolve({ message: 'Password reset.' }),
+  logoutEverywhere: () =>
+    adapter.logoutEverywhere ? adapter.logoutEverywhere() : adapter.signOut(),
+  approveAdminStudent: (id) =>
+    adapter.approveAdminStudent ? adapter.approveAdminStudent(id) : Promise.resolve({}),
+  bulkAdminStudentAction: (ids, action) =>
+    adapter.bulkAdminStudentAction ? adapter.bulkAdminStudentAction(ids, action) : Promise.resolve({ affected: 0 }),
+  addStudentNote: (id, note) =>
+    adapter.addStudentNote ? adapter.addStudentNote(id, note) : Promise.resolve([]),
+  getAdminSettings: () =>
+    adapter.getAdminSettings ? adapter.getAdminSettings() : Promise.resolve({}),
+  updateAdminSettings: (payload) =>
+    adapter.updateAdminSettings ? adapter.updateAdminSettings(payload) : Promise.resolve({}),
+  getAdminAlerts: (params) =>
+    adapter.getAdminAlerts ? adapter.getAdminAlerts(params) : Promise.resolve({ inactiveStudents: [], failedSyncs: [], pendingApprovals: [] }),
+  getAdminSyncOverview: () =>
+    adapter.getAdminSyncOverview ? adapter.getAdminSyncOverview() : Promise.resolve({ rateLimit: null, statusCounts: {}, students: [], recentRuns: [] }),
+  retryFailedAdminSyncs: () =>
+    adapter.retryFailedAdminSyncs ? adapter.retryFailedAdminSyncs() : Promise.resolve({ retriedCount: 0 }),
+  getMyDashboard: () =>
+    adapter.getMyDashboard ? adapter.getMyDashboard() : adapter.getDashboard(),
+  getMyAchievements: () =>
+    adapter.getMyAchievements ? adapter.getMyAchievements() : Promise.resolve({ badges: [], unlockedCount: 0, totalCount: 0 }),
+  updateMyPreferences: (payload) =>
+    adapter.updateMyPreferences ? adapter.updateMyPreferences(payload) : Promise.resolve({}),
+  exportMyData: () =>
+    adapter.exportMyData ? adapter.exportMyData() : Promise.resolve({}),
+  deleteMyAccount: () =>
+    adapter.deleteMyAccount ? adapter.deleteMyAccount() : Promise.resolve({ ok: true }),
 }
 
 export default api

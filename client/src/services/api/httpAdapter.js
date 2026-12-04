@@ -10,7 +10,7 @@ const csrfToken = () => {
   return entry ? decodeURIComponent(entry.split('=').slice(1).join('=')) : ''
 }
 
-async function request(path, { method = 'GET', body, query } = {}) {
+async function request(path, { method = 'GET', body, query, _retried = false } = {}) {
   const basePath = cleanBase ? `${cleanBase}/api/v1` : '/api/v1'
   const cleanPath = path.startsWith('/') ? path : `/${path}`
   const targetUrl = `${basePath}${cleanPath}`
@@ -45,18 +45,51 @@ async function request(path, { method = 'GET', body, query } = {}) {
   } finally {
     clearTimeout(timeoutId)
   }
+  if (
+    response.status === 401 &&
+    !_retried &&
+    !cleanPath.startsWith('/auth/login') &&
+    !cleanPath.startsWith('/auth/refresh') &&
+    !cleanPath.startsWith('/auth/register')
+  ) {
+    try {
+      const refreshRes = await fetch(`${basePath}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      })
+      if (refreshRes.ok) {
+        const refreshData = await refreshRes.json().catch(() => ({}))
+        const nextToken = refreshData?.data?.token || refreshData?.token
+        if (nextToken && typeof window !== 'undefined') {
+          localStorage.setItem('token', nextToken)
+        }
+        return request(path, { method, body, query, _retried: true })
+      }
+    } catch (_) {}
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('token')
+      localStorage.removeItem('campus-session')
+      window.dispatchEvent(new Event('campus-session-expired'))
+    }
+  }
   if (!response.ok) {
     let message = ''
+    let code = ''
     try {
       const data = await response.json()
       message = data?.message || data?.error
+      code = data?.code || ''
     } catch (_) { }
     if (!message) {
       message = response.status === 401
         ? 'Your session has ended. Sign in again to continue.'
         : `The request could not be completed (HTTP ${response.status}). Try again in a moment.`
     }
-    throw new Error(message)
+    const err = new Error(message)
+    err.status = response.status
+    if (code) err.code = code
+    throw err
   }
   return response.json()
 }
@@ -355,5 +388,53 @@ export const httpAdapter = {
       if (v !== undefined && v !== '') url.searchParams.set(k, String(v))
     })
     window.open(url.toString(), '_blank')
+  },
+  // Auth v2 self-registration, unified login, password reset & logout-all
+  getAuthConfig: () => request('/auth/config').then((res) => res?.data || res),
+  getGithubRegisterStatus: () => request('/auth/register/github-status').then((res) => res?.data || res),
+  clearGithubRegisterSession: () => request('/auth/register/github-session', { method: 'DELETE' }),
+  forgotPassword: (identifier) => request('/auth/forgot-password', { method: 'POST', body: { identifier } }).then((res) => res?.data || res),
+  resetPassword: (payload) => request('/auth/reset-password', { method: 'POST', body: payload }),
+  logoutEverywhere: async () => {
+    const res = await request('/auth/logout-all', { method: 'POST', body: {} })
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('token')
+      localStorage.removeItem('campus-session')
+    }
+    return res
+  },
+  // Admin v2 management, settings, alerts & sync manager
+  approveAdminStudent: (id) =>
+    request(`/admin/students/${encodeURIComponent(id)}/approve`, { method: 'PATCH', body: {} }).then((res) => res?.data || res),
+  bulkAdminStudentAction: (ids, action) =>
+    request('/admin/students/bulk-action', { method: 'POST', body: { ids, action } }).then((res) => res?.data || res),
+  addStudentNote: (id, note) =>
+    request(`/admin/students/${encodeURIComponent(id)}/notes`, { method: 'POST', body: { note } }).then((res) => res?.data || res),
+  getAdminSettings: () =>
+    request('/admin/settings').then((res) => res?.data || res),
+  updateAdminSettings: (payload) =>
+    request('/admin/settings', { method: 'PATCH', body: payload }).then((res) => res?.data || res),
+  getAdminAlerts: (params) =>
+    request('/admin/alerts', { query: params }).then((res) => res?.data || res),
+  getAdminSyncOverview: () =>
+    request('/admin/sync/overview').then((res) => res?.data || res),
+  retryFailedAdminSyncs: () =>
+    request('/admin/sync/retry-failed', { method: 'POST', body: {} }).then((res) => res?.data || res),
+  // Student personal /me/* endpoints
+  getMyDashboard: () =>
+    request('/me/dashboard').then((res) => res?.data || res),
+  getMyAchievements: () =>
+    request('/me/achievements').then((res) => res?.data || res),
+  updateMyPreferences: (payload) =>
+    request('/me/preferences', { method: 'PATCH', body: payload }).then((res) => res?.data || res),
+  exportMyData: () =>
+    request('/me/export-data'),
+  deleteMyAccount: async () => {
+    const res = await request('/me/account', { method: 'DELETE' })
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('token')
+      localStorage.removeItem('campus-session')
+    }
+    return res
   },
 }

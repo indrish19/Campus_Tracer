@@ -250,7 +250,43 @@ small {
   font-family: var(--font-body);
 }
 
-/* Section Eyebrow Labels: 12px uppercase, letter-spacing 0.08em, 70% white */
+[data-role='student'] {
+  --role-badge-bg: rgba(16, 185, 129, 0.14);
+  --role-badge-text: #34d399;
+  --role-badge-border: rgba(16, 185, 129, 0.35);
+}
+
+[data-theme='light'][data-role='student'] {
+  --role-badge-bg: #ecfdf5;
+  --role-badge-text: #047857;
+  --role-badge-border: #a7f3d0;
+}
+
+[data-role='admin'],
+[data-role='faculty'],
+[data-role='coordinator'] {
+  --role-badge-bg: rgba(225, 29, 72, 0.16);
+  --role-badge-text: #fb7185;
+  --role-badge-border: rgba(225, 29, 72, 0.35);
+}
+
+[data-theme='light'][data-role='admin'],
+[data-theme='light'][data-role='faculty'],
+[data-theme='light'][data-role='coordinator'] {
+  --role-badge-bg: #fff1f2;
+  --role-badge-text: #be123c;
+  --role-badge-border: #fecdd3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .section-eyebrow {
   display: block;
   font-family: var(--font-body);
@@ -258,7 +294,7 @@ small {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.70);
+  color: var(--text-muted);
   margin-bottom: 0.5rem;
 }
 
@@ -268,6 +304,6 @@ small {
   font-size: var(--text-body);
   line-height: 1.6;
   font-weight: 400;
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--text-muted);
   max-width: 62ch;
 }

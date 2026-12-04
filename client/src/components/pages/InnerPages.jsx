@@ -444,7 +444,7 @@ export function StudentDetail() {
 export function ForbiddenPage() {
   const navigate = useNavigate()
   const session = JSON.parse(localStorage.getItem('campus-session') || 'null')
-  const home = session?.user?.role === 'student' ? '/student' : '/faculty'
+  const home = session?.user?.role === 'student' ? '/student/home' : '/admin/dashboard'
 
   return (
     <div className="relative min-h-screen flex flex-col items-center justify-center p-6 text-center select-none font-sans">

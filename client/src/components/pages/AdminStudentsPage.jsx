@@ -51,6 +51,12 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
 
   // Modal dialog states
   const [viewingStudent, setViewingStudent] = useState(null)
+  const [drawerDetail, setDrawerDetail] = useState(null)
+  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [noteText, setNoteText] = useState('')
+  const [savingNote, setSavingNote] = useState(false)
+  const [selectedIds, setSelectedIds] = useState([])
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [editingStudent, setEditingStudent] = useState(null)
   const [editForm, setEditForm] = useState({})
   const [editSaving, setEditSaving] = useState(false)
@@ -398,6 +404,61 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
     }
   }
 
+  const openStudentDrawer = async (student) => {
+    const sId = student._id || student.id
+    setViewingStudent(student)
+    setDrawerDetail(null)
+    setDrawerLoading(true)
+    try {
+      const detail = await api.getAdminStudentById(sId)
+      setDrawerDetail(detail)
+    } catch (_) {
+    } finally {
+      setDrawerLoading(false)
+    }
+  }
+
+  const handleAddNote = async (e) => {
+    e.preventDefault()
+    if (!viewingStudent || !noteText.trim()) return
+    setSavingNote(true)
+    try {
+      const notes = await api.addStudentNote(viewingStudent._id || viewingStudent.id, noteText.trim())
+      setDrawerDetail((prev) => (prev ? { ...prev, facultyNotes: notes } : prev))
+      setNoteText('')
+      notify?.({ type: 'success', message: 'Faculty note added.' })
+    } catch (err) {
+      notify?.({ type: 'error', message: err.message || 'Could not add note.' })
+    } finally {
+      setSavingNote(false)
+    }
+  }
+
+  const handleBulkAction = async (action) => {
+    if (selectedIds.length === 0) return
+    setBulkBusy(true)
+    try {
+      const res = await api.bulkAdminStudentAction(selectedIds, action)
+      notify?.({ type: 'success', message: `Bulk ${action} affected ${res?.affected ?? selectedIds.length} student(s).` })
+      setSelectedIds([])
+      await fetchStudents()
+    } catch (err) {
+      notify?.({ type: 'error', message: err.message || 'Bulk action failed.' })
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const toggleSelectRow = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const allSelected = students.length > 0 && students.every((s) => selectedIds.includes(s._id || s.id))
+  const toggleSelectAll = () => {
+    if (allSelected) setSelectedIds([])
+    else setSelectedIds(students.map((s) => s._id || s.id))
+  }
+
   return (
     <div className="flex flex-col gap-6 select-none font-sans max-w-7xl mx-auto w-full pb-12">
       {/* Page Header */}
@@ -424,7 +485,23 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
         </div>
 
         {!isReadOnly && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="secondary"
+              icon={Download}
+              onClick={() =>
+                api.downloadExport({
+                  type: 'students',
+                  format: 'csv',
+                  department: department !== 'all' ? department : undefined,
+                  batch: batch !== 'all' ? batch : undefined,
+                  status: status !== 'all' ? status : undefined,
+                  search: search.trim() || undefined,
+                })
+              }
+            >
+              Export CSV
+            </Button>
             <Button
               variant="secondary"
               icon={UploadCloud}
@@ -522,6 +599,8 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
           >
             <option value="all">All Status</option>
             <option value="active">Active Only</option>
+            <option value="pending">Pending Approval</option>
+            <option value="suspended">Suspended</option>
             <option value="inactive">Inactive Only</option>
           </select>
 
@@ -536,12 +615,49 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
         </div>
       </GlassCard>
 
+      {/* Bulk Action Strip */}
+      {!isReadOnly && selectedIds.length > 0 && (
+        <GlassCard className="p-3.5 border-accent/40 bg-accent-soft/40 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-semibold text-text">
+            <strong>{selectedIds.length}</strong> student(s) selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" disabled={bulkBusy} onClick={() => handleBulkAction('approve')}>
+              Approve
+            </Button>
+            <Button variant="secondary" size="sm" disabled={bulkBusy} onClick={() => handleBulkAction('sync')}>
+              Sync Selected
+            </Button>
+            <Button variant="secondary" size="sm" disabled={bulkBusy} onClick={() => handleBulkAction('reactivate')}>
+              Reactivate
+            </Button>
+            <Button variant="danger" size="sm" disabled={bulkBusy} onClick={() => handleBulkAction('suspend')}>
+              Suspend
+            </Button>
+            <Button variant="ghost" size="sm" disabled={bulkBusy} onClick={() => setSelectedIds([])}>
+              Clear
+            </Button>
+          </div>
+        </GlassCard>
+      )}
+
       {/* Main Table */}
       <GlassCard className="p-0 overflow-hidden shadow-2xl border border-border">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm text-text font-sans">
             <thead className="bg-surface-2/70 text-[11px] uppercase tracking-wider text-text-muted border-b border-border font-bold">
               <tr>
+                {!isReadOnly && (
+                  <th className="pl-4 pr-2 py-4 w-8">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleSelectAll}
+                      aria-label="Select all students"
+                      className="w-4 h-4 accent-[#e11d48] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="px-5 py-4">Student Developer</th>
                 <th className="px-5 py-4">Department & Batch</th>
                 <th className="px-5 py-4">GitHub Activity</th>
@@ -586,8 +702,20 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
                   return (
                     <tr
                       key={sId}
-                      className="hover:bg-surface-2 transition-colors group"
+                      onClick={() => openStudentDrawer(student)}
+                      className="hover:bg-surface-2 transition-colors group cursor-pointer"
                     >
+                      {!isReadOnly && (
+                        <td className="pl-4 pr-2 py-4" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(sId)}
+                            onChange={() => toggleSelectRow(sId)}
+                            aria-label={`Select ${student.fullName || student.name}`}
+                            className="w-4 h-4 accent-[#e11d48] cursor-pointer"
+                          />
+                        </td>
+                      )}
                       {/* Student Info */}
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-3">
@@ -662,7 +790,12 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
 
                       {/* Status */}
                       <td className="px-5 py-4">
-                        {isActive ? (
+                        {student.status === 'pending' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                            Pending
+                          </span>
+                        ) : isActive ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                             Active
@@ -670,7 +803,7 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
                         ) : (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-                            Inactive
+                            Suspended
                           </span>
                         )}
                       </td>
@@ -714,12 +847,12 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
                       </td>
 
                       {/* Actions */}
-                      <td className="px-5 py-4 text-right">
+                      <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Inspect / Dossier */}
+                          {/* Inspect / Profile Drawer */}
                           <button
-                            onClick={() => setViewingStudent(student)}
-                            title="View student dossier"
+                            onClick={() => openStudentDrawer(student)}
+                            title="View full student profile"
                             className="p-1.5 rounded-lg bg-surface-2 hover:bg-surface-2 text-text-muted hover:text-text border border-border transition-colors"
                           >
                             <Eye className="w-3.5 h-3.5" />
@@ -832,25 +965,25 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
       </GlassCard>
 
       {/* ========================================================================= */}
-      {/* DOSSIER MODAL */}
+      {/* FULL STUDENT PROFILE SLIDE-OVER DRAWER */}
       {/* ========================================================================= */}
       {viewingStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="relative w-full max-w-2xl bg-[#1c0207] border border-border rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col gap-6 text-text max-h-[90vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-start justify-between">
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm">
+          <div className="relative w-full max-w-2xl bg-surface border-l border-border shadow-2xl p-6 sm:p-8 flex flex-col gap-5 text-text h-full overflow-y-auto">
+            {/* Drawer Header */}
+            <div className="flex items-start justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-4">
                 <img
-                  src={viewingStudent.avatarUrl || viewingStudent.avatar}
+                  src={viewingStudent.avatarUrl || viewingStudent.avatar || 'https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png'}
                   alt=""
-                  className="w-16 h-16 rounded-full border-2 border-[#ff4d6a] object-cover"
+                  className="w-14 h-14 rounded-full border-2 border-accent object-cover"
                 />
                 <div>
-                  <h3 className="text-xl font-extrabold text-text">
+                  <h3 className="text-xl font-extrabold font-heading text-text">
                     {viewingStudent.fullName || viewingStudent.name}
                   </h3>
                   <div className="flex items-center gap-2 text-xs text-text-muted mt-0.5">
-                    <span className="font-mono font-semibold text-[#ff8095]">
+                    <span className="font-mono font-semibold text-accent">
                       {viewingStudent.rollNumber}
                     </span>
                     <span>·</span>
@@ -869,68 +1002,145 @@ export default function AdminStudentsPage({ isReadOnly = false, notify }) {
 
               <button
                 onClick={() => setViewingStudent(null)}
-                className="p-1 rounded-lg text-text-muted hover:text-text hover:bg-surface-2"
+                aria-label="Close student profile drawer"
+                className="p-1.5 rounded-lg text-text-muted hover:text-text hover:bg-surface-2"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Academic Information Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3 rounded-lg bg-surface-2 border border-border">
-                <span className="text-[10px] uppercase font-bold text-text-muted block">Department</span>
-                <span className="text-sm font-bold text-text mt-0.5 block">
-                  {viewingStudent.department || viewingStudent.section}
-                </span>
+            {drawerLoading ? (
+              <div className="flex flex-col gap-3 animate-pulse">
+                <div className="h-24 rounded-xl bg-surface-2" />
+                <div className="h-40 rounded-xl bg-surface-2" />
               </div>
-              <div className="p-3 rounded-lg bg-surface-2 border border-border">
-                <span className="text-[10px] uppercase font-bold text-text-muted block">Batch</span>
-                <span className="text-sm font-bold text-text mt-0.5 block">
-                  {viewingStudent.batch || '2024-2028'}
-                </span>
-              </div>
-              <div className="p-3 rounded-lg bg-surface-2 border border-border">
-                <span className="text-[10px] uppercase font-bold text-text-muted block">Public Repos</span>
-                <span className="text-sm font-bold text-[#34d399] mt-0.5 block">
-                  {viewingStudent.publicRepoCount || 0}
-                </span>
-              </div>
-              <div className="p-3 rounded-lg bg-surface-2 border border-border">
-                <span className="text-[10px] uppercase font-bold text-text-muted block">Activity Score</span>
-                <span className="text-sm font-bold text-amber-400 mt-0.5 block">
-                  {viewingStudent.activityScore || 0} pts
-                </span>
-              </div>
-            </div>
-
-            {/* Email & Bio */}
-            <div className="flex flex-col gap-2 p-4 rounded-xl bg-surface-2 border border-border text-xs">
-              <div>
-                <span className="text-text-muted">University Email: </span>
-                <span className="font-mono text-text">
-                  {viewingStudent.universityEmail || viewingStudent.email}
-                </span>
-              </div>
-              {viewingStudent.bio && (
-                <div>
-                  <span className="text-text-muted">Bio: </span>
-                  <span className="text-text">{viewingStudent.bio}</span>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-lg bg-surface-2 border border-border">
+                    <span className="text-[10px] uppercase font-bold text-text-muted block">Repos</span>
+                    <span className="text-lg font-bold text-text">{drawerDetail?.counts?.repositories ?? viewingStudent.publicRepoCount ?? 0}</span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-surface-2 border border-border">
+                    <span className="text-[10px] uppercase font-bold text-text-muted block">Commits</span>
+                    <span className="text-lg font-bold text-text">{drawerDetail?.counts?.commits ?? 0}</span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-surface-2 border border-border">
+                    <span className="text-[10px] uppercase font-bold text-text-muted block">PRs / Issues</span>
+                    <span className="text-lg font-bold text-text">{drawerDetail?.counts?.pullRequests ?? 0} / {drawerDetail?.counts?.issues ?? 0}</span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-surface-2 border border-border">
+                    <span className="text-[10px] uppercase font-bold text-text-muted block">Score</span>
+                    <span className="text-lg font-bold text-accent">{viewingStudent.activityScore || drawerDetail?.scoreBreakdown?.total || 0} pts</span>
+                  </div>
                 </div>
-              )}
-              <div>
-                <span className="text-text-muted">Tracking Preference: </span>
-                <span className="text-emerald-400 font-semibold">
-                  {viewingStudent.trackAllPublicRepos
-                    ? 'Tracking all public repositories automatically'
-                    : 'Selective repository monitoring'}
-                </span>
-              </div>
-            </div>
 
-            {/* Modal Footer */}
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-border">
-              <Button variant="secondary" onClick={() => setViewingStudent(null)}>
-                Close Dossier
+                {/* Score Breakdown */}
+                {drawerDetail?.scoreBreakdown && (
+                  <div className="p-4 rounded-xl bg-surface-2 border border-border text-xs">
+                    <div className="font-bold uppercase tracking-wider text-text-muted mb-2">Score Breakdown</div>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+                      {['commits', 'pullRequests', 'issues', 'codeReviews', 'repositories', 'activeDays'].map((k) => (
+                        <div key={k} className="p-2 rounded bg-surface border border-border">
+                          <div className="text-[10px] text-text-muted capitalize">{k}</div>
+                          <div className="font-mono font-bold text-text mt-0.5">{drawerDetail.scoreBreakdown[k] || 0}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Languages & Repositories */}
+                {drawerDetail?.repositories?.length > 0 && (
+                  <div className="p-4 rounded-xl bg-surface-2 border border-border text-xs">
+                    <div className="font-bold uppercase tracking-wider text-text-muted mb-2">
+                      Synced Repositories ({drawerDetail.repositories.length})
+                    </div>
+                    <div className="flex flex-col gap-2 max-h-44 overflow-y-auto">
+                      {drawerDetail.repositories.slice(0, 8).map((r) => (
+                        <div key={r._id} className="flex items-center justify-between p-2 rounded bg-surface border border-border">
+                          <span className="font-mono font-semibold text-text truncate">{r.fullName || r.name}</span>
+                          <span className="text-text-muted shrink-0 ml-2">
+                            {r.primaryLanguage || 'Code'} · ★ {r.stargazersCount || 0}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Recent Commits */}
+                {drawerDetail?.commits?.length > 0 && (
+                  <div className="p-4 rounded-xl bg-surface-2 border border-border text-xs">
+                    <div className="font-bold uppercase tracking-wider text-text-muted mb-2">
+                      Recent Commits
+                    </div>
+                    <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto">
+                      {drawerDetail.commits.slice(0, 6).map((c) => (
+                        <div key={c._id} className="flex items-center justify-between gap-2 py-1 border-b border-border/50 last:border-0">
+                          <span className="truncate text-text">{c.message}</span>
+                          <span className="font-mono text-[10px] text-text-muted shrink-0">
+                            {c.committedDate ? new Date(c.committedDate).toLocaleDateString() : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Faculty Notes */}
+                <div className="p-4 rounded-xl bg-surface-2 border border-border text-xs flex flex-col gap-3">
+                  <div className="font-bold uppercase tracking-wider text-text-muted">
+                    Faculty Mentor Notes
+                  </div>
+                  <form onSubmit={handleAddNote} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={noteText}
+                      onChange={(e) => setNoteText(e.target.value)}
+                      placeholder="Add mentorship note or observation..."
+                      className="flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-xs text-text focus:outline-none focus:border-accent"
+                    />
+                    <Button variant="primary" size="sm" type="submit" loading={savingNote}>
+                      Save Note
+                    </Button>
+                  </form>
+                  <div className="flex flex-col gap-2 max-h-36 overflow-y-auto">
+                    {(drawerDetail?.facultyNotes || []).map((n, idx) => (
+                      <div key={idx} className="p-2.5 rounded bg-surface border border-border">
+                        <div className="text-text">{n.note}</div>
+                        <div className="text-[10px] text-text-muted mt-1">
+                          {n.authorName || 'Faculty'} · {n.createdAt ? new Date(n.createdAt).toLocaleString() : ''}
+                        </div>
+                      </div>
+                    ))}
+                    {(!drawerDetail?.facultyNotes || drawerDetail.facultyNotes.length === 0) && (
+                      <span className="text-text-muted">No faculty notes recorded yet.</span>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="flex items-center justify-between gap-3 pt-3 border-t border-border mt-auto">
+              {!isReadOnly && viewingStudent.status === 'pending' ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={async () => {
+                    await api.approveAdminStudent(viewingStudent._id || viewingStudent.id)
+                    notify?.({ type: 'success', message: 'Student approved!' })
+                    setViewingStudent(null)
+                    fetchStudents()
+                  }}
+                >
+                  Approve Student
+                </Button>
+              ) : (
+                <div />
+              )}
+              <Button variant="secondary" size="sm" onClick={() => setViewingStudent(null)}>
+                Close Profile
               </Button>
             </div>
           </div>

@@ -64,6 +64,11 @@ export default function RankingsPage({ role = 'student' }) {
   })
   const [scoringData, setScoringData] = useState(null)
   const [isFormulaModalOpen, setIsFormulaModalOpen] = useState(false)
+  const [myRanking, setMyRanking] = useState(null)
+  const [totalRanked, setTotalRanked] = useState(0)
+  const [showMyName, setShowMyName] = useState(user?.showOnLeaderboard !== false)
+  const [togglingOptIn, setTogglingOptIn] = useState(false)
+  const isStudent = role === 'student' || user?.role === 'student'
 
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -110,6 +115,8 @@ export default function RankingsPage({ role = 'student' }) {
         const data = await api.getRankings(params)
         setPodium(data?.podium || [])
         setRankings(data?.rankings || data?.items || [])
+        setMyRanking(data?.myRanking || null)
+        setTotalRanked(data?.totalRanked || data?.pagination?.totalCount || 0)
         if (data?.pagination) {
           setPagination(data.pagination)
         }
@@ -169,25 +176,60 @@ export default function RankingsPage({ role = 'student' }) {
       {/* Page Header */}
       <PageHeader
         eyebrow="DEPARTMENT & COHORT RANKINGS"
-        title="Student Rankings & Cohort Leaderboard"
-        description="Transparent weighted developer scoring across commits, pull requests, issues, reviews, and active streaks."
+        title={isStudent ? 'Leaderboard (Top 10 & Your Position)' : 'Student Rankings & Cohort Leaderboard'}
+        description={
+          isStudent
+            ? 'View the anonymized top 10 contributors and your personal rank. Opt in to display your name.'
+            : 'Transparent weighted developer scoring across commits, pull requests, issues, reviews, and active streaks.'
+        }
         action={
           <div className="flex items-center gap-2 flex-wrap">
+            {isStudent ? (
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs font-semibold text-text cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showMyName}
+                  disabled={togglingOptIn}
+                  onChange={async (e) => {
+                    const nextVal = e.target.checked
+                    setShowMyName(nextVal)
+                    setTogglingOptIn(true)
+                    try {
+                      await api.updateMyPreferences({ showOnLeaderboard: nextVal })
+                      await fetchRankings(true)
+                    } catch (_) {
+                    } finally {
+                      setTogglingOptIn(false)
+                    }
+                  }}
+                  className="w-3.5 h-3.5 accent-[#e11d48]"
+                />
+                <span>Show my name publicly</span>
+              </label>
+            ) : (
+              <>
+                <Link to="/admin/settings?tab=weights">
+                  <Button variant="secondary" size="sm">
+                    Edit Weights
+                  </Button>
+                </Link>
+                <ExportMenu
+                  label="Export Rankings"
+                  type="rankings"
+                  params={exportParams}
+                />
+              </>
+            )}
+
             <Button
               variant="secondary"
               size="sm"
               onClick={() => setIsFormulaModalOpen(true)}
-              className="flex items-center gap-1.5 border-[#ff4d6a]/40 bg-[#c8102e]/15 hover:bg-[#c8102e]/30 text-white"
+              className="flex items-center gap-1.5 border-accent/40 bg-accent-soft text-text"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#ff4d6a]" />
+              <Sparkles className="w-3.5 h-3.5 text-accent" />
               <span>Scoring Formula</span>
             </Button>
-
-            <ExportMenu
-              label="Export Rankings"
-              type="rankings"
-              params={exportParams}
-            />
 
             <Button
               variant="secondary"
@@ -204,6 +246,19 @@ export default function RankingsPage({ role = 'student' }) {
           </div>
         }
       />
+
+      {isStudent && myRanking && (
+        <GlassCard className="p-4 border-accent/30 bg-accent-soft/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-4 h-4 text-accent" />
+            <span className="text-text font-semibold">
+              Your Position: <strong className="text-accent font-mono">#{myRanking.rank}</strong> of{' '}
+              <strong>{totalRanked || myRanking.totalRanked || 1}</strong> students ({myRanking.activityScore} pts)
+            </span>
+          </div>
+          <span className="text-text-muted">View-only student leaderboard</span>
+        </GlassCard>
+      )}
 
       {/* TOP 3 PODIUM */}
       {podium.length > 0 && (

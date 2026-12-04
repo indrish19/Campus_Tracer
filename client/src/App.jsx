@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { Route, Routes, useLocation, useNavigate, Navigate } from 'react-router-dom'
+import { Route, Routes, useLocation, Navigate } from 'react-router-dom'
 import { api } from './services/api'
 import AppLayout from './components/layout/AppLayout'
 import './App.css'
@@ -9,10 +9,23 @@ const lazyNamed = (importer, name) =>
 
 const LandingPage = lazy(() => import('./components/pages/LandingPage'))
 const LoginPage = lazy(() => import('./components/pages/LoginPage'))
+const RegisterPage = lazy(() => import('./components/pages/RegisterPage'))
+const loadAuthRecoveryPages = () => import('./components/pages/AuthRecoveryPages')
+const ForgotPasswordPage = lazyNamed(loadAuthRecoveryPages, 'ForgotPasswordPage')
+const ResetPasswordPage = lazyNamed(loadAuthRecoveryPages, 'ResetPasswordPage')
+const PendingApprovalPage = lazyNamed(loadAuthRecoveryPages, 'PendingApprovalPage')
 const RegisterStudentPage = lazy(() => import('./components/pages/RegisterStudentPage'))
 const AdminStudentsPage = lazy(() => import('./components/pages/AdminStudentsPage'))
 const AdminFacultyPage = lazy(() => import('./components/pages/AdminFacultyPage'))
 const AdminAuditPage = lazy(() => import('./components/pages/AdminAuditPage'))
+const loadAdminOpsPages = () => import('./components/pages/AdminOpsPages')
+const AdminAlertsPage = lazyNamed(loadAdminOpsPages, 'AdminAlertsPage')
+const AdminSyncManagerPage = lazyNamed(loadAdminOpsPages, 'AdminSyncManagerPage')
+const AdminSettingsPage = lazyNamed(loadAdminOpsPages, 'AdminSettingsPage')
+const loadStudentPortalPages = () => import('./components/pages/StudentPortalPages')
+const StudentContributionsPage = lazyNamed(loadStudentPortalPages, 'StudentContributionsPage')
+const StudentAchievementsPage = lazyNamed(loadStudentPortalPages, 'StudentAchievementsPage')
+const StudentSettingsPage = lazyNamed(loadStudentPortalPages, 'StudentSettingsPage')
 const StyleguidePage = lazy(() => import('./components/pages/StyleguidePage'))
 const StudentDashboard = lazy(() => import('./components/pages/StudentDashboard'))
 const FacultyDashboard = lazy(() => import('./components/pages/FacultyDashboard'))
@@ -77,9 +90,13 @@ function GuardedShell({ session, setSession }) {
   const location = useLocation()
   const role = session?.user?.role || 'student'
   const path = location.pathname
+  if (role === 'student' && session?.user?.status === 'pending') {
+    return <Navigate to="/pending-approval" replace />
+  }
   if (role === 'student' && (path.startsWith('/faculty') || path.startsWith('/admin'))) return <Navigate to="/403" replace />
   if (role !== 'student' && path.startsWith('/student')) return <Navigate to="/403" replace />
-  if (role !== 'admin' && path.startsWith('/admin')) return <Navigate to="/403" replace />
+  const isStaff = role === 'admin' || role === 'faculty' || role === 'coordinator'
+  if (!isStaff && (path.startsWith('/admin') || path.startsWith('/faculty'))) return <Navigate to="/403" replace />
 
   return (
     <AppLayout session={session} setSession={setSession}>
@@ -87,7 +104,11 @@ function GuardedShell({ session, setSession }) {
         <Suspense fallback={<Loading />}>
           <Routes>
           {/* Student Routes */}
-          <Route path="/student" element={<StudentDashboard session={session} notify={notify} />} />
+          <Route path="/student" element={<Navigate to="/student/home" replace />} />
+          <Route path="/student/home" element={<StudentDashboard session={session} notify={notify} />} />
+          <Route path="/student/contributions" element={<StudentContributionsPage session={session} notify={notify} />} />
+          <Route path="/student/achievements" element={<StudentAchievementsPage session={session} notify={notify} />} />
+          <Route path="/student/settings" element={<StudentSettingsPage session={session} setSession={setSession} notify={notify} />} />
           <Route path="/student/activity" element={<ActivityPage role="student" notify={notify} />} />
           <Route path="/student/journey" element={<JourneyPage />} />
           <Route path="/student/skills" element={<SkillsPage notify={notify} />} />
@@ -164,10 +185,22 @@ function GuardedShell({ session, setSession }) {
           <Route path="/analytics" element={<AnalyticsPage role={role} notify={notify} />} />
 
           {/* Admin Routes */}
-          <Route path="/admin" element={<FacultyDashboard notify={notify} />} />
+          <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
           <Route path="/admin/dashboard" element={<FacultyDashboard notify={notify} />} />
           <Route path="/admin/students/new" element={<RegisterStudentPage notify={notify} />} />
-          <Route path="/admin/students" element={<AdminStudentsPage notify={notify} />} />
+          <Route path="/admin/students/:id" element={<StudentDetail />} />
+          <Route path="/admin/students" element={<AdminStudentsPage isReadOnly={role !== 'admin'} notify={notify} />} />
+          <Route path="/admin/repositories" element={<RepositoriesPage role={role} notify={notify} />} />
+          <Route path="/admin/repositories/:id" element={<RepositoryDetail role={role} notify={notify} />} />
+          <Route path="/admin/commits" element={<CommitsPage role={role} />} />
+          <Route path="/admin/pull-requests" element={<PullRequestsPage role={role} notify={notify} />} />
+          <Route path="/admin/issues" element={<IssuesPage role={role} notify={notify} />} />
+          <Route path="/admin/rankings" element={<RankingsPage role={role} notify={notify} />} />
+          <Route path="/admin/analytics" element={<AnalyticsPage role={role} notify={notify} />} />
+          <Route path="/admin/reports" element={<ReportsPage notify={notify} />} />
+          <Route path="/admin/alerts" element={<AdminAlertsPage notify={notify} />} />
+          <Route path="/admin/sync" element={<AdminSyncManagerPage notify={notify} />} />
+          <Route path="/admin/settings" element={<AdminSettingsPage notify={notify} role={role} />} />
           <Route path="/admin/faculty" element={<AdminFacultyPage notify={notify} />} />
           <Route path="/admin/audit" element={<AdminAuditPage notify={notify} />} />
 
@@ -223,7 +256,16 @@ export default function App() {
         path="/"
         element={
           session?.user ? (
-            <Navigate to={session.user.role === 'student' ? '/student' : '/faculty'} replace />
+            <Navigate
+              to={
+                session.user.role === 'student'
+                  ? session.user.status === 'pending'
+                    ? '/pending-approval'
+                    : '/student/home'
+                  : '/admin/dashboard'
+              }
+              replace
+            />
           ) : (
             <LandingPage />
           )
@@ -233,18 +275,46 @@ export default function App() {
         path="/login"
         element={
           session?.user ? (
-            <Navigate to={session.user.role === 'student' ? '/student' : '/faculty'} replace />
+            <Navigate
+              to={
+                session.user.role === 'student'
+                  ? session.user.status === 'pending'
+                    ? '/pending-approval'
+                    : '/student/home'
+                  : '/admin/dashboard'
+              }
+              replace
+            />
           ) : (
             <LoginPage session={session} setSession={setSession} sessionEnded={sessionEnded} />
           )
         }
+      />
+      <Route
+        path="/register"
+        element={<RegisterPage session={session} setSession={setSession} />}
+      />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route
+        path="/pending-approval"
+        element={<PendingApprovalPage session={session} setSession={setSession} />}
       />
       <Route path="/styleguide" element={<StyleguidePage />} />
       <Route
         path="/dashboard"
         element={
           session?.user ? (
-            <Navigate to={session.user.role === 'student' ? '/student' : '/faculty'} replace />
+            <Navigate
+              to={
+                session.user.role === 'student'
+                  ? session.user.status === 'pending'
+                    ? '/pending-approval'
+                    : '/student/home'
+                  : '/admin/dashboard'
+              }
+              replace
+            />
           ) : (
             <Navigate to="/login" replace />
           )
