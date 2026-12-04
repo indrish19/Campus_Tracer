@@ -1,5 +1,5 @@
 import { useState, lazy, Suspense } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   GitCommit,
   GitBranch,
@@ -74,6 +74,8 @@ function MiniSparkline({ data = [2, 4, 3, 7, 5, 9, 8], color = '#ff4d6a' }) {
 }
 
 export default function StudentDashboard({ session, notify }) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const isWelcome = searchParams.get('welcome') === '1'
   const dashboard = useDashboard()
   const syncStatus = useSyncStatus()
   const [syncing, setSyncing] = useState(false)
@@ -249,6 +251,26 @@ export default function StudentDashboard({ session, notify }) {
           </div>
         }
       />
+
+      {/* Welcome Banner after OAuth Self-Registration */}
+      {isWelcome && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-text text-xs font-sans">
+          <span>
+            Welcome to Campus Tracer! Your GitHub account is verified and initial telemetry sync is underway.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const next = new URLSearchParams(searchParams)
+              next.delete('welcome')
+              setSearchParams(next, { replace: true })
+            }}
+            className="text-emerald-300 font-semibold hover:underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Syncing / Failed Alert Banner */}
       {isSyncFailed ? (

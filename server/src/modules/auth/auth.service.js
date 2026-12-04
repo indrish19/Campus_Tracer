@@ -9,6 +9,7 @@ import { GithubAccount } from "../../models/GithubAccount.js";
 import { AuditLog } from "../../models/AuditLog.js";
 import { Setting } from "../../models/Setting.js";
 import { OAuthState } from "../../models/OAuthState.js";
+import { PendingRegistration } from "../../models/PendingRegistration.js";
 import { getRedisClient } from "../../config/redis.js";
 import { normalizeGithubHandle } from "../github/github.service.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -24,7 +25,37 @@ function escapeRegex(value) {
 }
 
 function getOAuthStateSecret() {
-  return env.SESSION_SECRET || env.JWT_SECRET;
+  return env.COOKIE_SECRET || env.SESSION_SECRET || env.JWT_SECRET;
+}
+
+export function signRegIdCookie(registrationId) {
+  const payload = `${String(registrationId)}.${Date.now()}`;
+  const sig = crypto
+    .createHmac("sha256", getOAuthStateSecret())
+    .update(payload)
+    .digest("hex");
+  return `${payload}.${sig}`;
+}
+
+export function verifyRegIdCookie(cookieVal) {
+  if (!cookieVal || typeof cookieVal !== "string") return null;
+  const parts = cookieVal.split(".");
+  if (parts.length !== 3) return null;
+  const [regId, tsStr, sig] = parts;
+  if (!regId || !tsStr || !sig) return null;
+  const payload = `${regId}.${tsStr}`;
+  const expected = crypto
+    .createHmac("sha256", getOAuthStateSecret())
+    .update(payload)
+    .digest("hex");
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expBuf = Buffer.from(expected, "utf8");
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  const ts = Number(tsStr);
+  if (!ts || Date.now() - ts > 35 * 60 * 1000) return null;
+  return regId;
 }
 
 function signOAuthState(mode = "login", delivery = "popup") {
@@ -73,6 +104,8 @@ async function storeOAuthState(record) {
   await OAuthState.create({
     state: record.state,
     intent: record.intent,
+    registrationId: record.registrationId || "",
+    consentGiven: Boolean(record.consentGiven),
     typedUsername: record.typedUsername || "",
     codeVerifier: record.codeVerifier || "",
     redirectUri: record.redirectUri,
@@ -101,6 +134,8 @@ async function consumeOAuthState(stateToken) {
     record = {
       state: doc.state,
       intent: doc.intent,
+      registrationId: doc.registrationId || "",
+      consentGiven: Boolean(doc.consentGiven),
       typedUsername: doc.typedUsername || "",
       codeVerifier: doc.codeVerifier || "",
       redirectUri: doc.redirectUri,
@@ -152,11 +187,19 @@ function verifyOAuthState(stateToken) {
   }
 }
 
-function makeAuthError(statusCode, message, { code, fieldErrors } = {}) {
+function makeAuthError(statusCode, message, { code, fieldErrors, errorsList } = {}) {
   const err = new ApiError(statusCode, message);
   if (code) err.code = code;
   if (fieldErrors) err.fieldErrors = fieldErrors;
+  if (errorsList) err.errorsList = errorsList;
   return err;
+}
+
+function formatZodErrorsList(zodError) {
+  return (zodError.issues || zodError.errors || []).map((issue) => ({
+    field: String(issue.path?.[0] || "_form"),
+    message: issue.message,
+  }));
 }
 
 function formatZodFieldErrors(zodError) {
@@ -194,6 +237,8 @@ export class AuthService {
     await storeOAuthState({
       state,
       intent,
+      registrationId: options.registrationId || "",
+      consentGiven: Boolean(options.consentGiven),
       typedUsername,
       codeVerifier,
       redirectUri,
@@ -450,8 +495,175 @@ export class AuthService {
       );
     };
 
-    // 5A. Self-registration verification flow (/register Step 2)
+    // 5A. Self-registration verification flow
     if (stateRecord.intent === "register") {
+      // Server-driven PendingRegistration atomic finalization (no browser state relied on across OAuth)
+      if (stateRecord.registrationId) {
+        const pending = await PendingRegistration.findOne({
+          _id: stateRecord.registrationId,
+          expiresAt: { $gt: new Date() },
+        });
+        if (!pending) {
+          throw makeAuthError(
+            400,
+            "Your registration session expired. Please start again.",
+            { code: "SESSION_EXPIRED" }
+          );
+        }
+
+        if (student) {
+          throw makeAuthError(
+            409,
+            "This GitHub account is already linked to another student.",
+            { code: "ALREADY_LINKED" }
+          );
+        }
+
+        const { requireApproval } = await this.getPublicAuthConfig();
+        const now = new Date();
+        const initialStatus = requireApproval ? "pending" : "active";
+        const rollNumber = String(pending.fields.rollNo).toUpperCase();
+        const email = String(pending.fields.email).toLowerCase();
+        const consentGiven = Boolean(stateRecord.consentGiven || pending.consent);
+        const consentAt = pending.consentAt || (consentGiven ? now : null);
+
+        let createdStudent;
+        try {
+          createdStudent = await Student.create({
+            fullName: pending.fields.fullName,
+            name: pending.fields.fullName,
+            rollNumber,
+            rollNo: rollNumber,
+            universityEmail: email,
+            email,
+            department: pending.fields.department || "CSE",
+            batch: pending.fields.batch || "2024-2028",
+            githubUsername: loginLower,
+            githubId: githubIdStr,
+            githubVerified: true,
+            githubVerifiedAt: now,
+            githubCreatedAt: githubUser.created_at ? new Date(githubUser.created_at) : null,
+            ownershipVerifiedAt: now,
+            githubFollowers: githubUser.followers ?? 0,
+            publicRepoCount: githubUser.public_repos ?? 0,
+            avatarUrl: githubUser.avatar_url || "",
+            avatar: githubUser.avatar_url || "",
+            bio: githubUser.bio || "",
+            trackAllPublicRepos: true,
+            passwordHash: pending.passwordHash,
+            role: "student",
+            status: initialStatus,
+            isActive: true,
+            consentGiven,
+            consentAt,
+            registeredAt: now,
+            lastLoginAt: initialStatus === "active" ? now : null,
+            syncStatus: "pending",
+            tokenVersion: 0,
+          });
+        } catch (err) {
+          if (err?.code === 11000) {
+            const keyPattern = err.keyPattern || {};
+            if (keyPattern.githubId || keyPattern.githubUsername) {
+              throw makeAuthError(409, "This GitHub account is already linked to another student.", {
+                code: "ALREADY_LINKED",
+              });
+            }
+            if (keyPattern.rollNumber || keyPattern.rollNo) {
+              throw makeAuthError(409, `Roll number ${rollNumber} is already registered.`, {
+                code: "DUPLICATE_ENTRY",
+              });
+            }
+            throw makeAuthError(409, `College email ${email} is already registered.`, {
+              code: "DUPLICATE_ENTRY",
+            });
+          }
+          throw err;
+        }
+
+        // Encrypt & save OAuth token in GithubAccount and delete single-use PendingRegistration
+        if (access_token) {
+          try {
+            const encryptedAccessToken = encryptToken(access_token);
+            const encryptedRefreshToken = refresh_token ? encryptToken(refresh_token) : null;
+            const tokenExpiresAt = expires_in ? new Date(Date.now() + expires_in * 1000) : null;
+            const account = await GithubAccount.create({
+              studentId: createdStudent._id,
+              githubId: githubIdStr,
+              username: loginLower,
+              displayName: publicProfile.name,
+              avatarUrl: publicProfile.avatarUrl,
+              profileUrl: publicProfile.profileUrl,
+              email: verifiedEmail || email,
+              accessToken: encryptedAccessToken,
+              refreshToken: encryptedRefreshToken,
+              tokenExpiresAt,
+              scope: ["read:user", "user:email"],
+              totalPublicRepos: publicProfile.publicRepos,
+              bio: publicProfile.bio,
+              isActive: true,
+            });
+            createdStudent.githubAccountId = account._id;
+            await createdStudent.save();
+          } catch (ghErr) {
+            logger.warn(`GithubAccount create notice during pending registration: ${ghErr.message}`);
+          }
+        }
+
+        await PendingRegistration.deleteOne({ _id: pending._id });
+
+        try {
+          await AuditLog.create({
+            actorId: createdStudent._id,
+            actorRole: "student",
+            action: "STUDENT_SELF_REGISTERED",
+            targetType: "Student",
+            targetId: createdStudent._id.toString(),
+            details: {
+              rollNo: rollNumber,
+              email,
+              githubUsername: loginLower,
+              githubId: githubIdStr,
+              status: initialStatus,
+              consentGiven,
+            },
+            ipAddress: reqMeta.ip || "",
+            userAgent: reqMeta.userAgent || "",
+          });
+        } catch (_) {}
+
+        try {
+          await dispatchInitialSync(createdStudent._id, { mode: "initial" });
+        } catch (syncErr) {
+          logger.warn(`Initial sync dispatch notice for ${rollNumber}: ${syncErr.message}`);
+        }
+
+        const token = initialStatus === "active" ? createdStudent.generateAuthToken("15m") : null;
+        const refreshToken =
+          initialStatus === "active"
+            ? jwt.sign(
+                { id: createdStudent._id, type: "student", role: "student", tokenVersion: 0 },
+                env.JWT_SECRET,
+                { expiresIn: "7d" }
+              )
+            : null;
+
+        return {
+          mode: "registered",
+          intent: "register",
+          delivery: stateRecord.delivery,
+          clientOrigin: stateRecord.clientOrigin,
+          clearRegId: true,
+          pendingApproval: initialStatus === "pending",
+          student: createdStudent,
+          profile: publicProfile,
+          token,
+          refreshToken,
+          redirectUrl:
+            initialStatus === "pending" ? "/pending-approval" : "/student/home?welcome=1",
+        };
+      }
+
       if (student) {
         throw makeAuthError(
           409,
@@ -459,6 +671,7 @@ export class AuthService {
           { code: "ALREADY_LINKED" }
         );
       }
+
       const githubVerificationToken = buildVerificationToken();
       return {
         mode: "register",
@@ -472,7 +685,7 @@ export class AuthService {
       };
     }
 
-    // 5B. Login flow ("Continue with GitHub"): if unlinked, send to /register Step 2 preloaded
+    // 5B. Login flow ("Continue with GitHub"): if unlinked, send to /register with "Create your account first"
     if (!student) {
       await AuditLog.create({
         actorId: null,
@@ -486,16 +699,13 @@ export class AuthService {
         userAgent: reqMeta.userAgent || "",
       });
 
-      const githubVerificationToken = buildVerificationToken();
       return {
-        mode: "register_prefill",
+        mode: "login_unlinked",
         intent: "login",
         delivery: stateRecord.delivery,
         clientOrigin: stateRecord.clientOrigin,
-        githubVerificationToken,
-        githubRegToken: githubVerificationToken,
-        profile: publicProfile,
-        redirectUrl: "/register?step=github&verified=1",
+        redirectError: "CREATE_ACCOUNT_FIRST",
+        redirectUrl: "/register?error=CREATE_ACCOUNT_FIRST",
       };
     }
 
@@ -1024,6 +1234,201 @@ export class AuthService {
       batches: ["2024-2028", "2023-2027", "2022-2026", "2025-2029"],
       rollNumberExample: "24341A05C3",
     };
+  }
+
+  /**
+   * Step 1 Server-Driven Registration (POST /api/auth/register/start):
+   * Validates fields with Zod, enforces rollNo/email uniqueness (409), hashes password immediately,
+   * and creates a 30-min TTL PendingRegistration document so OAuth reloads cannot lose state.
+   */
+  async startPendingRegistration(payload) {
+    const { allowedEmailDomains } = await this.getPublicAuthConfig();
+    const rollRegex = new RegExp(
+      env.ROLL_NUMBER_REGEX || "^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$",
+      "i"
+    );
+
+    const StartSchema = z
+      .object({
+        fullName: z
+          .string({ required_error: "Full name is required" })
+          .trim()
+          .min(2, "Full name must be at least 2 characters")
+          .max(100, "Full name cannot exceed 100 characters"),
+        rollNo: z
+          .string({ required_error: "Roll number is required" })
+          .trim()
+          .min(4, "Roll number is required")
+          .regex(rollRegex, "Invalid roll number format (e.g. 24341A05C3, 24341A4231, or 24CS001)"),
+        email: z
+          .string({ required_error: "College email is required" })
+          .trim()
+          .toLowerCase()
+          .email("Please provide a valid college email address")
+          .refine(
+            (val) => {
+              const domain = val.split("@")[1] || "";
+              return allowedEmailDomains.includes(domain.toLowerCase());
+            },
+            {
+              message: `Email must end with an allowed college domain (${allowedEmailDomains.map((d) => `@${d}`).join(", ")})`,
+            }
+          ),
+        department: z.enum(["CSE", "ECE", "EEE", "MECH", "CIVIL", "IT", "AIDS", "CSBS"], {
+          errorMap: () => ({ message: "Select a valid department" }),
+        }),
+        batch: z
+          .string({ required_error: "Academic batch is required" })
+          .trim()
+          .regex(/^\d{4}-\d{4}$/, "Batch must be YYYY-YYYY (e.g. 2024-2028)"),
+        password: z
+          .string({ required_error: "Password is required" })
+          .min(8, "Password must be at least 8 characters long")
+          .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+          .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+          .regex(/[0-9]/, "Password must contain at least one number"),
+        confirmPassword: z.string().optional(),
+      })
+      .refine((d) => !d.confirmPassword || d.password === d.confirmPassword, {
+        path: ["confirmPassword"],
+        message: "Passwords do not match",
+      });
+
+    const parsed = StartSchema.safeParse({
+      fullName: payload?.fullName ?? payload?.name ?? "",
+      rollNo: (payload?.rollNo ?? payload?.rollNumber ?? "").toString().trim().toUpperCase(),
+      email: (payload?.email ?? payload?.universityEmail ?? "").toString().trim().toLowerCase(),
+      department: (payload?.department || "CSE").toString().trim().toUpperCase(),
+      batch: (payload?.batch || "2024-2028").toString().trim(),
+      password: payload?.password ?? "",
+      ...(payload?.confirmPassword !== undefined ? { confirmPassword: payload.confirmPassword } : {}),
+    });
+
+    if (!parsed.success) {
+      throw makeAuthError(422, "Please fix the highlighted registration fields.", {
+        code: "VALIDATION_ERROR",
+        fieldErrors: formatZodFieldErrors(parsed.error),
+        errorsList: formatZodErrorsList(parsed.error),
+      });
+    }
+
+    const rollNumber = parsed.data.rollNo.toUpperCase();
+    const email = parsed.data.email.toLowerCase();
+
+    const existing = await Student.findOne({
+      $and: [
+        {
+          $or: [
+            { rollNumber },
+            { rollNo: rollNumber },
+            { universityEmail: email },
+            { email },
+          ],
+        },
+        { deletedAt: null },
+      ],
+    })
+      .select("rollNumber rollNo universityEmail email")
+      .lean();
+
+    if (existing) {
+      const existingRoll = (existing.rollNumber || existing.rollNo || "").toUpperCase();
+      if (existingRoll === rollNumber) {
+        const msg = `Roll number ${rollNumber} is already registered. Please sign in instead.`;
+        throw makeAuthError(409, msg, {
+          code: "DUPLICATE_ENTRY",
+          fieldErrors: { rollNo: [msg] },
+          errorsList: [{ field: "rollNo", message: msg }],
+        });
+      }
+      const msg = `College email ${email} is already registered. Please sign in instead.`;
+      throw makeAuthError(409, msg, {
+        code: "DUPLICATE_ENTRY",
+        fieldErrors: { email: [msg] },
+        errorsList: [{ field: "email", message: msg }],
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    const consentAccepted = Boolean(payload?.consent ?? payload?.consentAccepted);
+
+    const pending = await PendingRegistration.create({
+      fields: {
+        fullName: parsed.data.fullName,
+        rollNo: rollNumber,
+        email,
+        department: parsed.data.department,
+        batch: parsed.data.batch,
+      },
+      passwordHash,
+      consent: consentAccepted,
+      consentAt: consentAccepted ? new Date() : null,
+      expiresAt,
+    });
+
+    const signedRegId = signRegIdCookie(pending._id.toString());
+    return {
+      registrationId: pending._id.toString(),
+      signedRegId,
+      expiresAt: expiresAt.toISOString(),
+      registration: {
+        id: pending._id.toString(),
+        ...pending.fields,
+        consent: pending.consent,
+      },
+    };
+  }
+
+  /**
+   * Inspects pending registration from signed reg_id cookie (GET /api/auth/register/status)
+   */
+  async getRegistrationStatus(signedRegCookie) {
+    const regId = verifyRegIdCookie(signedRegCookie);
+    if (!regId) {
+      return { state: "none", clearCookie: Boolean(signedRegCookie) };
+    }
+    const pending = await PendingRegistration.findOne({
+      _id: regId,
+      expiresAt: { $gt: new Date() },
+    })
+      .select("-passwordHash")
+      .lean();
+    if (!pending) {
+      return { state: "none", clearCookie: true };
+    }
+    return {
+      state: "pending",
+      registration: {
+        id: pending._id.toString(),
+        fullName: pending.fields.fullName,
+        rollNo: pending.fields.rollNo,
+        email: pending.fields.email,
+        department: pending.fields.department,
+        batch: pending.fields.batch,
+        consent: Boolean(pending.consent),
+        expiresAt: pending.expiresAt,
+      },
+    };
+  }
+
+  /**
+   * Verifies active PendingRegistration for OAuth start and optionally records consent tick
+   */
+  async verifyPendingRegistrationCookie(signedRegCookie, consentTicked = false) {
+    const regId = verifyRegIdCookie(signedRegCookie);
+    if (!regId) return null;
+    const pending = await PendingRegistration.findOne({
+      _id: regId,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!pending) return null;
+    if (consentTicked && !pending.consent) {
+      pending.consent = true;
+      pending.consentAt = new Date();
+      await pending.save();
+    }
+    return pending;
   }
 
   /**

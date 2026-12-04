@@ -47,6 +47,9 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
   const [errorCode, setErrorCode] = useState('')
   const [error, setError] = useState(() => {
     const err = params.get('error')
+    if (err === 'CREATE_ACCOUNT_FIRST') {
+      return 'Create your account first before signing in with GitHub.'
+    }
     if (err === 'OAUTH_UNCONFIGURED' || err === 'github_oauth_unconfigured') {
       return 'GitHub OAuth is not configured yet (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing or placeholder).'
     }

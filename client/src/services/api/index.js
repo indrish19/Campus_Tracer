@@ -168,6 +168,12 @@ export const api = {
           batches: ['2024-2028', '2023-2027', '2022-2026', '2025-2029'],
           rollNumberExample: '24341A05C3',
         }),
+  startRegistration: (payload) =>
+    adapter.startRegistration ? adapter.startRegistration(payload) : Promise.resolve({ ok: true }),
+  getRegistrationStatus: () =>
+    adapter.getRegistrationStatus
+      ? adapter.getRegistrationStatus()
+      : Promise.resolve({ state: 'none' }),
   getGithubRegisterStatus: () =>
     adapter.getGithubRegisterStatus ? adapter.getGithubRegisterStatus() : Promise.resolve({ verified: false, github: null }),
   checkGithubHandle: (username) =>

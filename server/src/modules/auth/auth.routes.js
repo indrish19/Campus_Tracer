@@ -28,7 +28,9 @@ router.post(
   authController.login
 );
 
-// 3. Student Self-Registration (OAuth GitHub-verified students)
+// 3. Student Self-Registration (Server-driven PendingRegistration + OAuth GitHub verification)
+router.post("/register/start", authRateLimiter, authController.startRegistration);
+router.get("/register/status", authController.getRegistrationStatus);
 router.post("/register", authRateLimiter, authController.registerStudent);
 
 // 4. Token refresh, password reset & session management

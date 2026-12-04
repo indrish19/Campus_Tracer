@@ -11,6 +11,7 @@ import { Staff } from "../src/models/Staff.js";
 import { Setting } from "../src/models/Setting.js";
 import { AuditLog } from "../src/models/AuditLog.js";
 import { OAuthState } from "../src/models/OAuthState.js";
+import { PendingRegistration } from "../src/models/PendingRegistration.js";
 import { authService } from "../src/modules/auth/auth.service.js";
 
 function extractCookieMap(headers) {
@@ -125,27 +126,24 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
     assert.equal(typeof cfg.requireApproval, "boolean");
   });
 
-  await t.test("GET /api/auth/github/start handles placeholder credentials without redirecting to github.com 404", async () => {
+  await t.test("GET /api/auth/github/start enforces reg_id SESSION_EXPIRED on register intent without cookie", async () => {
     const res = await fetch(`${baseUrl}/api/auth/github/start?intent=register&delivery=redirect`, {
       redirect: "manual",
     });
     assert.equal(res.status, 302);
     const loc = res.headers.get("location") || "";
-    if (!env.GITHUB_CLIENT_ID || env.GITHUB_CLIENT_ID.startsWith("placeholder_")) {
-      assert.ok(loc.includes("/register?step=github&oauthError=github_oauth_unconfigured"));
-    } else {
-      assert.ok(loc.startsWith("https://github.com/login/oauth/authorize"));
-    }
+    assert.ok(
+      loc.includes("/register?error=SESSION_EXPIRED") ||
+      loc.includes("/register?step=github&error=OAUTH_UNCONFIGURED")
+    );
 
-    // Popup mode returns CSP-nonced HTML postMessage when unconfigured
+    // Popup mode returns CSP-nonced HTML postMessage
     const popRes = await fetch(`${baseUrl}/api/auth/github/start?intent=register&delivery=popup`, {
       redirect: "manual",
     });
-    if (!env.GITHUB_CLIENT_ID || env.GITHUB_CLIENT_ID.startsWith("placeholder_")) {
-      assert.equal(popRes.status, 200);
-      const html = await popRes.text();
-      assert.ok(html.includes("GITHUB_OAUTH_ERROR") && html.includes("OAUTH_UNCONFIGURED"));
-    }
+    assert.equal(popRes.status, 200);
+    const html = await popRes.text();
+    assert.ok(html.includes("REG_ERROR") && (html.includes("SESSION_EXPIRED") || html.includes("OAUTH_UNCONFIGURED")));
   });
 
   await t.test("OAuth callback rejects tampered CSRF state", async () => {
@@ -154,7 +152,7 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
     });
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.ok(html.includes("GITHUB_OAUTH_ERROR") && html.includes("STATE_INVALID_OR_REPLAYED"));
+    assert.ok(html.includes("STATE_INVALID_OR_REPLAYED"));
   });
 
   await t.test("POST /api/auth/register blocks spoofed registration without OAuth github_reg_session cookie", async () => {
@@ -615,22 +613,21 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
       const deniedHtml = await deniedCb.text();
       assert.ok(deniedHtml.includes("ACCESS_DENIED"));
 
-      // 5. Login intent for UNLINKED account -> GITHUB_VERIFIED preloaded for registration
+      // 5. Login intent for UNLINKED account -> CREATE_ACCOUNT_FIRST ("Create your account first")
       currentMockLogin = oauthHandle;
       currentMockId = oauthGithubId;
       const loginUnlinkedStart = await authService.getGithubAuthorizeUrl({
         intent: "login",
-        delivery: "popup",
+        delivery: "redirect",
         callbackOrigin: baseUrl,
         clientOrigin: baseUrl,
       });
       const loginUnlinkedCb = await fetch(
-        `${baseUrl}/api/auth/github/callback?code=c_unlinked&state=${encodeURIComponent(loginUnlinkedStart.state)}`
+        `${baseUrl}/api/auth/github/callback?code=c_unlinked&state=${encodeURIComponent(loginUnlinkedStart.state)}`,
+        { redirect: "manual" }
       );
-      assert.equal(loginUnlinkedCb.status, 200);
-      const loginUnlinkedHtml = await loginUnlinkedCb.text();
-      assert.ok(loginUnlinkedHtml.includes("GITHUB_VERIFIED"));
-      assert.ok(loginUnlinkedHtml.includes("login_unlinked"));
+      assert.equal(loginUnlinkedCb.status, 302);
+      assert.ok((loginUnlinkedCb.headers.get("location") || "").includes("/register?error=CREATE_ACCOUNT_FIRST"));
 
       // 6. Tampered verification token on POST /api/auth/register -> rejected
       const tamperedReg = await fetch(`${baseUrl}/api/auth/register`, {
@@ -809,6 +806,240 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
     } finally {
       verifyMock.mock.restore();
       await Student.deleteMany({ rollNumber: adminTestRoll });
+    }
+  });
+
+  await t.test("Server-driven PendingRegistration 3-step flow: /register/start, refresh status, OAuth atomic commit, ALREADY_LINKED, SESSION_EXPIRED, and 409 duplicates", async () => {
+    const pRoll = `24341R${stamp.slice(0, 4)}`;
+    const pEmail = `pend.${stamp}@gmrit.edu.in`;
+    const pGhHandle = `pend-${stamp}`;
+    const pGhId = `66${stamp}4`;
+
+    const postMock = mock.method(axios, "post", async (url) => {
+      if (String(url).includes("github.com/login/oauth/access_token")) {
+        return { data: { access_token: `gho_pending_${stamp}`, token_type: "bearer", scope: "read:user user:email" } };
+      }
+      throw new Error(`Unexpected post: ${url}`);
+    });
+    const getMock = mock.method(axios, "get", async (url) => {
+      if (String(url) === "https://api.github.com/user") {
+        return {
+          data: {
+            id: Number(pGhId),
+            login: pGhHandle,
+            name: "Pending OAuth Student",
+            avatar_url: "https://avatars.githubusercontent.com/u/12?v=4",
+            html_url: `https://github.com/${pGhHandle}`,
+            public_repos: 3,
+            followers: 5,
+            created_at: "2023-05-01T00:00:00Z",
+          },
+        };
+      }
+      if (String(url) === "https://api.github.com/user/emails") {
+        return { data: [] };
+      }
+      throw new Error(`Unexpected get: ${url}`);
+    });
+
+    try {
+      await Setting.findOneAndUpdate({ key: "require_approval" }, { value: false }, { upsert: true });
+
+      // 1. Zod 422 returns field-level errors array [{ field, message }]
+      const badStart = await fetch(`${baseUrl}/api/auth/register/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "X",
+          rollNo: "bad",
+          email: "not-college@gmail.com",
+          department: "CSE",
+          batch: "2024-2028",
+          password: "weak",
+        }),
+      });
+      assert.equal(badStart.status, 422);
+      const badJson = await badStart.json();
+      assert.ok(Array.isArray(badJson.errors) && badJson.errors.some((e) => e.field === "email"));
+
+      // 2. Valid Step 1 creates hashed PendingRegistration + sets signed reg_id httpOnly cookie
+      const okStart = await fetch(`${baseUrl}/api/auth/register/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "Nithin Pending Flow",
+          rollNo: pRoll.toLowerCase(),
+          email: pEmail,
+          department: "CSE",
+          batch: "2024-2028",
+          password: studentPassword,
+          confirmPassword: studentPassword,
+        }),
+      });
+      assert.equal(okStart.status, 200);
+      const okStartJson = await okStart.json();
+      assert.ok(okStartJson.registrationId);
+      const startCookies = extractCookieMap(okStart.headers);
+      assert.ok(startCookies.reg_id);
+
+      // Verify password stored as bcrypt hash, never plaintext
+      const pendingDoc = await PendingRegistration.findById(okStartJson.registrationId).lean();
+      assert.ok(pendingDoc);
+      assert.equal(pendingDoc.fields.rollNo, pRoll);
+      assert.ok(pendingDoc.passwordHash.startsWith("$2"));
+
+      // 3. Reload /register?step=github -> GET /api/auth/register/status stays at pending (NOT Step 1)
+      const statusRes = await fetch(`${baseUrl}/api/auth/register/status`, {
+        headers: { Cookie: `reg_id=${startCookies.reg_id}` },
+      });
+      assert.equal(statusRes.status, 200);
+      const statusJson = await statusRes.json();
+      assert.equal(statusJson.state, "pending");
+      assert.equal(statusJson.registration.rollNo, pRoll);
+
+      // 4. Denied OAuth retains PendingRegistration for seamless retry
+      const deniedStart = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        registrationId: okStartJson.registrationId,
+        consentGiven: true,
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const deniedCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?error=access_denied&state=${encodeURIComponent(deniedStart.state)}`
+      );
+      const deniedHtml = await deniedCb.text();
+      assert.ok(deniedHtml.includes("ACCESS_DENIED"));
+      assert.ok(await PendingRegistration.findById(okStartJson.registrationId));
+
+      // 5. Valid OAuth callback atomically creates Student, deletes PendingRegistration, sets session cookies & returns REGISTERED
+      const oAuthStart = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        registrationId: okStartJson.registrationId,
+        consentGiven: true,
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const oAuthCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_pending_ok&state=${encodeURIComponent(oAuthStart.state)}`
+      );
+      assert.equal(oAuthCb.status, 200);
+      const cbHtml = await oAuthCb.text();
+      assert.ok(cbHtml.includes('"type":"REGISTERED"'));
+      const sessionCookies = extractCookieMap(oAuthCb.headers);
+      assert.ok(sessionCookies.token);
+      assert.ok(sessionCookies.refreshToken);
+
+      // PendingRegistration deleted and Student persisted with githubId + consent
+      assert.equal(await PendingRegistration.findById(okStartJson.registrationId), null);
+      const createdStudent = await Student.findOne({ rollNumber: pRoll }).lean();
+      assert.ok(createdStudent);
+      assert.equal(createdStudent.githubId, pGhId);
+      assert.equal(createdStudent.githubUsername, pGhHandle);
+      assert.equal(createdStudent.consentGiven, true);
+      assert.ok(createdStudent.consentAt);
+      createdStudentIds.push(createdStudent._id);
+
+      // Status endpoint now returns state: 'registered'
+      const postStatus = await fetch(`${baseUrl}/api/auth/register/status`, {
+        headers: { Cookie: `token=${sessionCookies.token}` },
+      });
+      const postStatusJson = await postStatus.json();
+      assert.equal(postStatusJson.state, "registered");
+
+      // Admin sees newly verified student in Admin Students list & Dashboard analytics
+      const admLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: adminUsername, password: adminPassword }),
+      });
+      const admBearer = (await admLogin.json()).data?.token;
+      const admListRes = await fetch(`${baseUrl}/api/admin/students?search=${encodeURIComponent(pRoll)}`, {
+        headers: { Authorization: `Bearer ${admBearer}` },
+      });
+      assert.equal(admListRes.status, 200);
+      const admListJson = await admListRes.json();
+      assert.ok((admListJson.data?.students || []).some((s) => s.rollNumber === pRoll));
+      const admDashRes = await fetch(`${baseUrl}/api/admin/dashboard?department=CSE`, {
+        headers: { Authorization: `Bearer ${admBearer}` },
+      });
+      assert.equal(admDashRes.status, 200);
+
+      // 6. Duplicate rollNo on /register/start returns 409 { errors: [{ field: 'rollNo' }] }
+      const dupRollStart = await fetch(`${baseUrl}/api/auth/register/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "Duplicate Roll",
+          rollNo: pRoll,
+          email: `dup.${stamp}@gmrit.edu.in`,
+          department: "CSE",
+          batch: "2024-2028",
+          password: studentPassword,
+        }),
+      });
+      assert.equal(dupRollStart.status, 409);
+      const dupJson = await dupRollStart.json();
+      assert.equal(dupJson.errors?.[0]?.field, "rollNo");
+
+      // 7. Second student using same GitHub account hits ALREADY_LINKED
+      const secondStart = await fetch(`${baseUrl}/api/auth/register/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "Second Student",
+          rollNo: `24341Q${stamp.slice(0, 4)}`,
+          email: `sec.${stamp}@gmrit.edu.in`,
+          department: "CSE",
+          batch: "2024-2028",
+          password: studentPassword,
+        }),
+      });
+      const secondJson = await secondStart.json();
+      const dupGhOAuth = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        registrationId: secondJson.registrationId,
+        consentGiven: true,
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const dupGhCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_dup_gh&state=${encodeURIComponent(dupGhOAuth.state)}`
+      );
+      assert.ok((await dupGhCb.text()).includes("ALREADY_LINKED"));
+
+      // 8. Expired PendingRegistration -> /register/status returns 'none' and callback rejects with SESSION_EXPIRED
+      await PendingRegistration.findByIdAndUpdate(secondJson.registrationId, {
+        expiresAt: new Date(Date.now() - 1000),
+      });
+      const secondCookie = extractCookieMap(secondStart.headers).reg_id;
+      const expStatus = await fetch(`${baseUrl}/api/auth/register/status`, {
+        headers: { Cookie: `reg_id=${secondCookie}` },
+      });
+      assert.equal((await expStatus.json()).state, "none");
+
+      const expOAuth = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        registrationId: secondJson.registrationId,
+        consentGiven: true,
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const expCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_exp&state=${encodeURIComponent(expOAuth.state)}`
+      );
+      assert.ok((await expCb.text()).includes("SESSION_EXPIRED"));
+    } finally {
+      await new Promise((r) => setTimeout(r, 400));
+      postMock.mock.restore();
+      getMock.mock.restore();
+      await PendingRegistration.deleteMany({ "fields.rollNo": { $in: [pRoll, `24341Q${stamp.slice(0, 4)}`] } });
+      await Student.deleteMany({ rollNumber: pRoll });
+      await GithubAccount.deleteMany({ githubId: pGhId });
     }
   });
 });

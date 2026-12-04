@@ -1,5 +1,8 @@
 import crypto from "crypto";
+import jwt from "jsonwebtoken";
 import { authService, decodeOAuthStateHint } from "./auth.service.js";
+import { Student } from "../../models/Student.js";
+import { Staff } from "../../models/Staff.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { env } from "../../config/env.js";
@@ -106,12 +109,13 @@ function sendOAuthPopupHtml(res, { payload, frontendOrigin, fallbackRedirectUrl,
 
 /**
  * Initiates the GitHub user-to-server OAuth flow with single-use state and PKCE
- * GET /api/auth/github/start?intent=register|login&username=xyz&delivery=popup|redirect
+ * GET /api/auth/github/start?intent=register|login&consent=1&delivery=popup|redirect
  */
 export const githubStart = asyncHandler(async (req, res) => {
   const intent = req.query.intent === "register" || req.query.mode === "register" ? "register" : "login";
   const delivery = req.query.delivery === "redirect" ? "redirect" : "popup";
   const typedUsername = String(req.query.username || "");
+  const consentTicked = req.query.consent === "1" || req.query.consent === "true";
   const clientBase = resolveClientOrigin(req);
 
   if (
@@ -122,13 +126,13 @@ export const githubStart = asyncHandler(async (req, res) => {
   ) {
     const fallbackUrl =
       intent === "register"
-        ? `${clientBase}/register?step=github&oauthError=github_oauth_unconfigured`
-        : `${clientBase}/login?error=github_oauth_unconfigured`;
+        ? `${clientBase}/register?step=github&error=OAUTH_UNCONFIGURED`
+        : `${clientBase}/login?error=OAUTH_UNCONFIGURED`;
 
     if (delivery === "popup") {
       return sendOAuthPopupHtml(res, {
         payload: {
-          type: "GITHUB_OAUTH_ERROR",
+          type: "REG_ERROR",
           code: "OAUTH_UNCONFIGURED",
           message:
             "GitHub OAuth App credentials are not configured yet on this server. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET and try again.",
@@ -143,9 +147,41 @@ export const githubStart = asyncHandler(async (req, res) => {
     return res.redirect(fallbackUrl);
   }
 
+  let registrationId = "";
+  let consentGiven = consentTicked;
+  if (intent === "register") {
+    const pending = await authService.verifyPendingRegistrationCookie(
+      req.cookies?.reg_id,
+      consentTicked
+    );
+    if (!pending) {
+      res.clearCookie("reg_id");
+      const expiredUrl = `${clientBase}/register?error=SESSION_EXPIRED`;
+      if (delivery === "popup") {
+        return sendOAuthPopupHtml(res, {
+          payload: {
+            type: "REG_ERROR",
+            code: "SESSION_EXPIRED",
+            message: "Your registration session expired. Please start again.",
+          },
+          frontendOrigin: clientBase,
+          fallbackRedirectUrl: expiredUrl,
+          title: "Registration Session Expired",
+          message: "Your 30-minute registration session expired. Click Return to start again.",
+          isError: true,
+        });
+      }
+      return res.redirect(expiredUrl);
+    }
+    registrationId = pending._id.toString();
+    consentGiven = Boolean(pending.consent || consentTicked);
+  }
+
   const { url, state, codeVerifier } = await authService.getGithubAuthorizeUrl({
     intent,
     mode: intent,
+    registrationId,
+    consentGiven,
     username: typedUsername,
     delivery,
     callbackOrigin: resolveRequestOrigin(req),
@@ -182,14 +218,19 @@ export const githubCallback = asyncHandler(async (req, res) => {
 
   const deliverError = (errCode, errMessage, deliveryMode = deliveryHint, targetClient = fallbackClientBase) => {
     const queryCode = encodeURIComponent(errCode || "OAUTH_FAILED");
-    const redirectTarget = isRegisterIntent
-      ? `${targetClient}/register?step=github&oauthError=${queryCode}`
-      : `${targetClient}/login?error=${queryCode}`;
+    const redirectTarget =
+      errCode === "CREATE_ACCOUNT_FIRST"
+        ? `${targetClient}/register?error=CREATE_ACCOUNT_FIRST`
+        : errCode === "SESSION_EXPIRED"
+        ? `${targetClient}/register?error=SESSION_EXPIRED`
+        : isRegisterIntent
+        ? `${targetClient}/register?step=github&error=${queryCode}`
+        : `${targetClient}/login?error=${queryCode}`;
 
     if (deliveryMode === "popup") {
       return sendOAuthPopupHtml(res, {
         payload: {
-          type: "GITHUB_OAUTH_ERROR",
+          type: isRegisterIntent ? "REG_ERROR" : "GITHUB_OAUTH_ERROR",
           code: errCode,
           message: errMessage,
         },
@@ -234,14 +275,49 @@ export const githubCallback = asyncHandler(async (req, res) => {
   const deliveryMode = result.delivery || deliveryHint;
 
   if (result.redirectError) {
-    return deliverError(
-      result.redirectError.toUpperCase(),
-      result.redirectError === "suspended"
+    const errMsg =
+      result.redirectError === "CREATE_ACCOUNT_FIRST"
+        ? "Create your account first before signing in with GitHub."
+        : result.redirectError === "suspended"
         ? "Your student account is suspended. Contact your administrator."
-        : "GitHub sign-in failed. Please try again.",
-      deliveryMode,
-      targetClient
-    );
+        : "GitHub sign-in failed. Please try again.";
+    return deliverError(result.redirectError.toUpperCase(), errMsg, deliveryMode, targetClient);
+  }
+
+  // Server-driven registration finalized Student + deleted PendingRegistration
+  if (result.mode === "registered") {
+    if (result.clearRegId) {
+      res.clearCookie("reg_id");
+      res.clearCookie("github_reg_session");
+    }
+
+    if (result.token && result.refreshToken) {
+      res.cookie("token", result.token, resolveCookieOptions(req, FIFTEEN_MINUTES_MS));
+      res.cookie("refreshToken", result.refreshToken, resolveCookieOptions(req, SEVEN_DAYS_MS));
+    }
+
+    const doneRedirect = `${targetClient}${result.redirectUrl || "/student/home?welcome=1"}`;
+    if (deliveryMode === "popup") {
+      return sendOAuthPopupHtml(res, {
+        payload: {
+          type: "REGISTERED",
+          pendingApproval: Boolean(result.pendingApproval),
+          redirectTo: result.redirectUrl || "/student/home?welcome=1",
+          student: {
+            id: result.student?._id?.toString(),
+            name: result.student?.fullName || result.profile?.name,
+            username: result.profile?.login || result.student?.githubUsername,
+            avatarUrl: result.profile?.avatarUrl || result.student?.avatarUrl || "",
+            status: result.student?.status || "active",
+          },
+        },
+        frontendOrigin: targetClient,
+        fallbackRedirectUrl: doneRedirect,
+        title: "All set! GitHub Verified",
+        message: "Account created and initial GitHub sync started.",
+      });
+    }
+    return res.redirect(doneRedirect);
   }
 
   if (result.githubVerificationToken || result.githubRegToken) {
@@ -361,9 +437,96 @@ function sendAuthError(res, err) {
     success: false,
     ...(err?.code ? { code: err.code } : {}),
     message: err?.message || "Authentication failed.",
-    ...(err?.fieldErrors ? { errors: err.fieldErrors } : {}),
+    ...(err?.errorsList
+      ? { errors: err.errorsList, ...(err?.fieldErrors ? { fieldErrors: err.fieldErrors } : {}) }
+      : err?.fieldErrors
+      ? { errors: err.fieldErrors }
+      : {}),
   });
 }
+
+/**
+ * Step 1 Server-Driven Registration: validates, hashes password, creates 30m PendingRegistration, sets signed reg_id cookie
+ * POST /api/auth/register/start
+ */
+export const startRegistration = asyncHandler(async (req, res) => {
+  try {
+    const result = await authService.startPendingRegistration(req.body);
+    res.cookie("reg_id", result.signedRegId, resolveCookieOptions(req, 30 * 60 * 1000));
+    return res.status(200).json({
+      success: true,
+      registrationId: result.registrationId,
+      expiresAt: result.expiresAt,
+      registration: result.registration,
+      data: {
+        registrationId: result.registrationId,
+        expiresAt: result.expiresAt,
+        registration: result.registration,
+      },
+    });
+  } catch (err) {
+    return sendAuthError(res, err);
+  }
+});
+
+/**
+ * Returns refresh-safe registration state ('none' | 'pending' | 'registered') from server cookies
+ * GET /api/auth/register/status
+ */
+export const getRegistrationStatus = asyncHandler(async (req, res) => {
+  try {
+    const token =
+      req.cookies?.token ||
+      (req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.split(" ")[1]
+        : null);
+    if (token) {
+      const decoded = jwt.verify(token, env.JWT_SECRET);
+      if (decoded?.id) {
+        const isStaff = decoded.type === "staff" || (decoded.role && decoded.role !== "student");
+        const account = isStaff
+          ? await Staff.findById(decoded.id).select("_id role isActive tokenVersion").lean()
+          : await Student.findOne({ _id: decoded.id, deletedAt: null }).select("_id role status isActive tokenVersion").lean();
+        if (
+          account &&
+          account.isActive !== false &&
+          (account.tokenVersion || 0) === (decoded.tokenVersion || 0)
+        ) {
+          const role = account.role || "student";
+          const redirectTo =
+            role === "student"
+              ? account.status === "pending"
+                ? "/pending-approval"
+                : "/student/home"
+              : "/admin/dashboard";
+          return res.status(200).json({
+            success: true,
+            state: "registered",
+            role,
+            redirectTo,
+            data: { state: "registered", role, redirectTo },
+          });
+        }
+      }
+    }
+  } catch {
+    // Unauthenticated or expired session token falls through cleanly to reg_id check
+  }
+
+  const status = await authService.getRegistrationStatus(req.cookies?.reg_id);
+  if (status.clearCookie) {
+    res.clearCookie("reg_id");
+  }
+  return res.status(200).json({
+    success: true,
+    state: status.state,
+    ...(status.registration ? { registration: status.registration } : {}),
+    data: {
+      state: status.state,
+      ...(status.registration ? { registration: status.registration } : {}),
+    },
+  });
+});
 
 /**
  * Public auth configuration for registration form (allowed email domains, departments, batches)

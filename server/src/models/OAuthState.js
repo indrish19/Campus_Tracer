@@ -13,6 +13,14 @@ const oAuthStateSchema = new mongoose.Schema(
       enum: ["register", "login"],
       default: "register",
     },
+    registrationId: {
+      type: String,
+      default: "",
+    },
+    consentGiven: {
+      type: Boolean,
+      default: false,
+    },
     typedUsername: {
       type: String,
       default: "",

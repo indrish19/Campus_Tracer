@@ -49,6 +49,7 @@ export const env = Object.freeze({
   JWT_SECRET: process.env.JWT_SECRET,
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || "7d",
   SESSION_SECRET: process.env.SESSION_SECRET,
+  COOKIE_SECRET: (process.env.COOKIE_SECRET || process.env.SESSION_SECRET || process.env.JWT_SECRET || "").trim(),
   CLIENT_URL: process.env.CLIENT_URL || "http://localhost:5173",
   FRONTEND_ORIGIN: (process.env.FRONTEND_ORIGIN || process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, ""),
   GITHUB_CALLBACK_URL: (process.env.GITHUB_CALLBACK_URL || "").trim(),

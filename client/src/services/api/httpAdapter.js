@@ -392,8 +392,10 @@ export const httpAdapter = {
     })
     window.open(url.toString(), '_blank')
   },
-  // Auth v2 self-registration, unified login, password reset & logout-all
+  // Auth v2 server-driven registration, unified login, password reset & logout-all
   getAuthConfig: () => request('/auth/config').then((res) => res?.data || res),
+  startRegistration: (payload) => request('/auth/register/start', { method: 'POST', body: payload }),
+  getRegistrationStatus: () => request('/auth/register/status').then((res) => res?.data || res),
   checkGithubHandle: (username) =>
     request('/github/check', { query: { username } }).then((res) => res?.data || res),
   getGithubRegisterStatus: () => request('/auth/register/github-status').then((res) => res?.data || res),
