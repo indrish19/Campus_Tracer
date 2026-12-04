@@ -630,7 +630,7 @@ export class AuthService {
             ipAddress: reqMeta.ip || "",
             userAgent: reqMeta.userAgent || "",
           });
-        } catch (_) {}
+        } catch (_) { }
 
         try {
           await dispatchInitialSync(createdStudent._id, { mode: "initial" });
@@ -642,10 +642,10 @@ export class AuthService {
         const refreshToken =
           initialStatus === "active"
             ? jwt.sign(
-                { id: createdStudent._id, type: "student", role: "student", tokenVersion: 0 },
-                env.JWT_SECRET,
-                { expiresIn: "7d" }
-              )
+              { id: createdStudent._id, type: "student", role: "student", tokenVersion: 0 },
+              env.JWT_SECRET,
+              { expiresIn: "7d" }
+            )
             : null;
 
         return {
@@ -926,7 +926,7 @@ export class AuthService {
             },
             data: { access_token: plainToken },
           }
-        ).catch(() => {});
+        ).catch(() => { });
       }
     } catch {
       // Best-effort remote revocation
@@ -1001,7 +1001,7 @@ export class AuthService {
           ipAddress: reqMeta.ip || "",
           userAgent: reqMeta.userAgent || "",
         });
-      } catch (_) {}
+      } catch (_) { }
       throw new ApiError(401, "Invalid credentials");
     }
 
@@ -1021,7 +1021,7 @@ export class AuthService {
           ipAddress: reqMeta.ip || "",
           userAgent: reqMeta.userAgent || "",
         });
-      } catch (_) {}
+      } catch (_) { }
       throw new ApiError(
         423,
         "Account is temporarily locked due to too many failed attempts. Please try again after 15 minutes."
@@ -1064,7 +1064,7 @@ export class AuthService {
           ipAddress: reqMeta.ip || "",
           userAgent: reqMeta.userAgent || "",
         });
-      } catch (_) {}
+      } catch (_) { }
 
       if (isNowLocked) {
         throw new ApiError(
@@ -1093,7 +1093,7 @@ export class AuthService {
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
-    } catch (_) {}
+    } catch (_) { }
 
     // Issue JWT (15 min) + Refresh Session (7 days)
     const token = staff.generateAuthToken("15m");
@@ -1163,7 +1163,7 @@ export class AuthService {
           ipAddress: reqMeta.ip || "",
           userAgent: reqMeta.userAgent || "",
         });
-      } catch (_) {}
+      } catch (_) { }
 
       return { message: "Password updated successfully." };
     }
@@ -1203,7 +1203,7 @@ export class AuthService {
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
-    } catch (_) {}
+    } catch (_) { }
 
     return { message: "Password updated successfully." };
   }
@@ -1718,7 +1718,7 @@ export class AuthService {
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
-    } catch (_) {}
+    } catch (_) { }
 
     // Immediately enqueue initial GitHub sync (repos, commits, PRs, issues, languages, contribution calendar)
     let syncDispatch = { queued: false, jobId: null };
@@ -1732,10 +1732,10 @@ export class AuthService {
     const refreshToken =
       initialStatus === "active"
         ? jwt.sign(
-            { id: student._id, type: "student", role: "student", tokenVersion: 0 },
-            env.JWT_SECRET,
-            { expiresIn: "7d" }
-          )
+          { id: student._id, type: "student", role: "student", tokenVersion: 0 },
+          env.JWT_SECRET,
+          { expiresIn: "7d" }
+        )
         : null;
 
     return {
@@ -1854,7 +1854,7 @@ export class AuthService {
             ipAddress: reqMeta.ip || "",
             userAgent: reqMeta.userAgent || "",
           });
-        } catch (_) {}
+        } catch (_) { }
 
         const token = staff.generateAuthToken("15m");
         const refreshToken = jwt.sign(
@@ -1966,7 +1966,7 @@ export class AuthService {
           ipAddress: reqMeta.ip || "",
           userAgent: reqMeta.userAgent || "",
         });
-      } catch (_) {}
+      } catch (_) { }
 
       throw makeAuthError(401, "Invalid credentials. Check your identifier and password.", {
         code: "INVALID_CREDENTIALS",
@@ -2001,7 +2001,7 @@ export class AuthService {
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
-    } catch (_) {}
+    } catch (_) { }
 
     const token = student.generateAuthToken("15m");
     const refreshToken = jwt.sign(
@@ -2122,7 +2122,7 @@ export class AuthService {
           ipAddress: reqMeta.ip || "",
           userAgent: reqMeta.userAgent || "",
         });
-      } catch (_) {}
+      } catch (_) { }
 
       return {
         message: "If an account matches that identifier, password reset instructions have been issued.",
@@ -2221,7 +2221,7 @@ export class AuthService {
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
-    } catch (_) {}
+    } catch (_) { }
 
     return { message: "Password has been reset. You can now sign in." };
   }
@@ -2245,7 +2245,7 @@ export class AuthService {
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
-    } catch (_) {}
+    } catch (_) { }
 
     return { message: "Signed out of all active devices." };
   }
@@ -2312,12 +2312,12 @@ export class AuthService {
       id: student._id.toString(),
       githubAccount: githubAccount
         ? {
-            username: githubAccount.username,
-            avatarUrl: githubAccount.avatarUrl,
-            syncStatus: githubAccount.syncStatus,
-            lastSyncedAt: githubAccount.lastSyncedAt,
-            totalPublicRepos: githubAccount.totalPublicRepos,
-          }
+          username: githubAccount.username,
+          avatarUrl: githubAccount.avatarUrl,
+          syncStatus: githubAccount.syncStatus,
+          lastSyncedAt: githubAccount.lastSyncedAt,
+          totalPublicRepos: githubAccount.totalPublicRepos,
+        }
         : null,
     };
   }
