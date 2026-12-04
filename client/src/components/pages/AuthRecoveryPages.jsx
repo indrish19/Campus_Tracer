@@ -5,12 +5,12 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
-  Compass,
   Eye,
   EyeOff,
   KeyRound,
 } from 'lucide-react'
 import CosmicBackground from '../shared/CosmicBackground'
+import BrandLogo from '../shared/BrandLogo'
 import GlassCard from '../shared/GlassCard'
 import Button from '../shared/Button'
 import { api } from '../../services/api'
@@ -50,8 +50,11 @@ export function ForgotPasswordPage() {
           <span>Back to Sign In</span>
         </Link>
         <div className="flex items-center gap-2 font-bold text-lg font-heading text-text">
-          <Compass className="w-5 h-5 text-accent" />
-          <span>GitHub Insight<span className="text-accent">.</span></span>
+          <BrandLogo className="w-6 h-6 shrink-0" />
+          <span>
+            <span className="text-text dark:text-white">Campus</span>{' '}
+            <span className="text-accent">Tracer</span>
+          </span>
         </div>
       </div>
 
@@ -164,8 +167,11 @@ export function ResetPasswordPage() {
           <span>Back to Sign In</span>
         </Link>
         <div className="flex items-center gap-2 font-bold text-lg font-heading text-text">
-          <Compass className="w-5 h-5 text-accent" />
-          <span>GitHub Insight<span className="text-accent">.</span></span>
+          <BrandLogo className="w-6 h-6 shrink-0" />
+          <span>
+            <span className="text-text dark:text-white">Campus</span>{' '}
+            <span className="text-accent">Tracer</span>
+          </span>
         </div>
       </div>
 

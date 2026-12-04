@@ -37,7 +37,7 @@ async function sendWebhook(event, payload, customHeaders = {}) {
 
 async function runSimulation() {
   console.log('====================================================');
-  console.log('   GitHub Insight Campus - Live Pipeline Simulation  ');
+  console.log('   Campus Tracer - Live Pipeline Simulation  ');
   console.log('====================================================\n');
 
   // 1. Fetch initial platform statistics

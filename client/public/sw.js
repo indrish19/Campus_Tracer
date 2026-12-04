@@ -1,5 +1,5 @@
-const CACHE_NAME = 'campus-atlas-shell-v1'
-const APP_SHELL = ['/', '/manifest.webmanifest', '/atlas.svg']
+const CACHE_NAME = 'campus-tracer-shell-v1'
+const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)))

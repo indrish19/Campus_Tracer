@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: GitHub Insight Campus API
+  title: Campus Tracer API
   version: 1.0.0
   description: Browser-safe DTO contract for Campus Atlas. Authentication uses an HttpOnly session cookie.
 servers:

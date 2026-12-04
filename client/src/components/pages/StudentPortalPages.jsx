@@ -250,7 +250,7 @@ export function StudentSettingsPage({ session, setSession, notify }) {
       a.download = `campus-data-${user.rollNo || 'student'}.json`
       a.click()
       URL.revokeObjectURL(url)
-      notify?.('Downloaded your personal GitHub Insight data archive.')
+      notify?.('Downloaded your personal Campus Tracer data archive.')
     } catch (err) {
       notify?.(err.message || 'Export failed.')
     }
@@ -499,7 +499,7 @@ export function StudentSettingsPage({ session, setSession, notify }) {
       >
         <div className="flex flex-col gap-4 text-xs text-text-muted">
           <p>
-            Are you sure? All your synced repositories, commits, contributions, and credentials will be removed from GitHub Insight Campus.
+            Are you sure? All your synced repositories, commits, contributions, and credentials will be removed from Campus Tracer.
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" size="sm" onClick={() => setDeleteConfirmOpen(false)}>

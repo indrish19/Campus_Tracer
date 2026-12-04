@@ -321,7 +321,7 @@ export class AuthService {
         headers: {
           Authorization: `Bearer ${access_token}`,
           Accept: "application/vnd.github+json",
-          "User-Agent": "GitHub-Insight-Campus/1.0.0",
+          "User-Agent": "Campus-Tracer/1.0.0",
         },
         timeout: 8000,
       });
@@ -349,7 +349,7 @@ export class AuthService {
         headers: {
           Authorization: `Bearer ${access_token}`,
           Accept: "application/vnd.github+json",
-          "User-Agent": "GitHub-Insight-Campus/1.0.0",
+          "User-Agent": "Campus-Tracer/1.0.0",
         },
         timeout: 5000,
       });
@@ -708,7 +708,7 @@ export class AuthService {
           {
             headers: {
               Accept: "application/vnd.github+json",
-              "User-Agent": "GitHub-Insight-Campus/1.0.0",
+              "User-Agent": "Campus-Tracer/1.0.0",
             },
             auth: {
               username: env.GITHUB_CLIENT_ID,

@@ -78,7 +78,7 @@ function sendOAuthPopupHtml(res, { payload, frontendOrigin, fallbackRedirectUrl,
   <div class="card">
     <h1>${String(title || "GitHub Verification")}</h1>
     <p>${String(message || "Completing verification...")}</p>
-    <a href="${safeHref}">Return to Campus</a>
+    <a href="${safeHref}">Return to Campus Tracer</a>
   </div>
   <script nonce="${nonce}">
     (function () {
@@ -259,7 +259,7 @@ export const githubCallback = asyncHandler(async (req, res) => {
         frontendOrigin: targetClient,
         fallbackRedirectUrl: fallbackUrl,
         title: "GitHub Account Verified",
-        message: "Verification complete. Returning to campus registration...",
+        message: "Verification complete. Returning to Campus Tracer registration...",
       });
     }
     return res.redirect(fallbackUrl);
@@ -276,7 +276,7 @@ export const githubCallback = asyncHandler(async (req, res) => {
         frontendOrigin: targetClient,
         fallbackRedirectUrl: targetUrl,
         title: "Account Update",
-        message: "Returning to campus...",
+        message: "Returning to Campus Tracer...",
       });
     }
     return res.redirect(targetUrl);

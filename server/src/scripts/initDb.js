@@ -73,7 +73,7 @@ const DEFAULT_SETTINGS = [
 
 export async function initDb(options = { exitOnComplete: true }) {
   console.log("==================================================");
-  console.log("   GitHub Insight Campus - Database Initialization");
+  console.log("   Campus Tracer - Database Initialization");
   console.log("==================================================");
 
   try {

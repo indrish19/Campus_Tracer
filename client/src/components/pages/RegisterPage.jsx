@@ -6,7 +6,6 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  Compass,
   Eye,
   EyeOff,
   Loader2,
@@ -14,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import CosmicBackground from '../shared/CosmicBackground'
+import BrandLogo from '../shared/BrandLogo'
 import Button from '../shared/Button'
 import GlassCard from '../shared/GlassCard'
 import GitHubProfileIntegration from '../shared/GitHubProfileIntegration'
@@ -400,9 +400,10 @@ export default function RegisterPage({ session, setSession }) {
             to="/"
             className="flex items-center gap-2 font-bold text-lg font-heading text-text"
           >
-            <Compass className="w-5 h-5 text-accent" />
+            <BrandLogo className="w-6 h-6 shrink-0" />
             <span>
-              GitHub Insight<span className="text-accent">.</span>
+              <span className="text-text dark:text-white">Campus</span>{' '}
+              <span className="text-accent">Tracer</span>
             </span>
           </Link>
         </div>
@@ -416,7 +417,7 @@ export default function RegisterPage({ session, setSession }) {
                 <span>Student Self-Registration</span>
               </div>
               <h1 className="text-2xl font-bold font-heading text-text mb-1">
-                Create your Campus account
+                Create your Campus Tracer account
               </h1>
               <p className="text-sm text-text-muted font-sans">
                 Verify your college identity and GitHub account in three quick steps.
@@ -830,7 +831,7 @@ export default function RegisterPage({ session, setSession }) {
             <div className="border-t border-border pt-4 mt-6 text-center text-xs text-text-muted">
               Already have an account?{' '}
               <Link to="/login" className="text-accent hover:underline font-semibold">
-                Sign in to Campus
+                Sign in to Campus Tracer
               </Link>
             </div>
           </GlassCard>

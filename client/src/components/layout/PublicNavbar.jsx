@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Menu, X, ChevronDown, Activity, FolderKanban, Network, Sparkles, BarChart3, Trophy } from 'lucide-react'
 import { GithubIcon, LinkedinIcon, InstagramIcon } from './SocialIcons'
 import Button from '../shared/Button'
+import BrandLogo from '../shared/BrandLogo'
 
 export default function PublicNavbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -23,9 +24,12 @@ export default function PublicNavbar() {
         {/* Left: Brand Logo */}
         <Link
           to="/"
-          className="text-2xl md:text-3xl font-extrabold font-sans tracking-tight text-white hover:opacity-95 transition-opacity flex items-center"
+          className="text-2xl md:text-3xl font-extrabold font-sans tracking-tight text-white hover:opacity-95 transition-opacity flex items-center gap-2.5"
         >
-          GitHub Insight<span className="text-[#ff4d6a]">.</span>
+          <BrandLogo className="w-8 h-8 shrink-0" />
+          <span>
+            Campus <span className="text-[#ff4d6a]">Tracer</span>
+          </span>
         </Link>
 
         {/* Desktop Navigation Links */}

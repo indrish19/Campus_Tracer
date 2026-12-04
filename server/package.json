@@ -1,7 +1,7 @@
 {
-  "name": "github-insight-campus-server",
+  "name": "campus-tracer-server",
   "version": "1.0.0",
-  "description": "Backend API for GitHub Insight Campus",
+  "description": "Backend API for Campus Tracer",
   "main": "src/server.js",
   "type": "module",
   "scripts": {

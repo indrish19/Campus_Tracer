@@ -44,7 +44,7 @@ export class GitHubClient {
     const resolvedToken = resolveGitHubToken(accessToken);
     return new PluggedOctokit({
       ...(resolvedToken ? { auth: resolvedToken } : {}),
-      userAgent: "GitHub-Insight-Campus/1.0.0",
+      userAgent: "Campus-Tracer/1.0.0",
       throttle: {
         onRateLimit: (retryAfter, options, _octokit, retryCount) => {
           logger.warn(

@@ -392,7 +392,7 @@ export const mockAdapter = {
       ],
       views: [
         { viewer: 'Dr. Kavita Rao', reason: 'Project mentor · Campus Connect', date: isoDaysAgo(1) },
-        { viewer: 'Campus Insight service', reason: 'Scheduled repository sync', date: isoDaysAgo(2) },
+        { viewer: 'Campus Tracer service', reason: 'Scheduled repository sync', date: isoDaysAgo(2) },
       ],
     }
   },
@@ -410,7 +410,7 @@ export const mockAdapter = {
     return {
       items: [
         { id: 'a1', action: 'Profile viewed', actor: 'Dr. Kavita Rao', date: isoDaysAgo(1), detail: 'Project mentor · Campus Connect' },
-        { id: 'a2', action: 'Repository sync', actor: 'Campus Insight service', date: isoDaysAgo(2), detail: 'Selected repositories only' },
+        { id: 'a2', action: 'Repository sync', actor: 'Campus Tracer service', date: isoDaysAgo(2), detail: 'Selected repositories only' },
         { id: 'a3', action: 'Visibility changed', actor: 'You', date: isoDaysAgo(7), detail: 'Portfolio visibility set to private' },
       ]
     }
@@ -612,16 +612,16 @@ export const mockAdapter = {
         },
         repositoryId: {
           _id: 'r1',
-          name: 'github-insight-campus',
-          fullName: 'campus/github-insight-campus',
+          name: 'campus-tracer',
+          fullName: 'campus/campus-tracer',
           primaryLanguage: 'JavaScript',
         },
-        repositoryName: 'github-insight-campus',
+        repositoryName: 'campus-tracer',
         branch: 'main',
         additions: 184,
         deletions: 12,
         committedDate: new Date(Date.now() - 3600000 * 4).toISOString(),
-        url: 'https://github.com/campus/github-insight-campus/commit/7f9a1c2',
+        url: 'https://github.com/campus/campus-tracer/commit/7f9a1c2',
       },
       {
         _id: 'c2',
@@ -640,16 +640,16 @@ export const mockAdapter = {
         },
         repositoryId: {
           _id: 'r1',
-          name: 'github-insight-campus',
-          fullName: 'campus/github-insight-campus',
+          name: 'campus-tracer',
+          fullName: 'campus/campus-tracer',
           primaryLanguage: 'JavaScript',
         },
-        repositoryName: 'github-insight-campus',
+        repositoryName: 'campus-tracer',
         branch: 'main',
         additions: 42,
         deletions: 8,
         committedDate: new Date(Date.now() - 3600000 * 12).toISOString(),
-        url: 'https://github.com/campus/github-insight-campus/commit/b2d9e4a',
+        url: 'https://github.com/campus/campus-tracer/commit/b2d9e4a',
       },
       {
         _id: 'c3',
@@ -765,8 +765,8 @@ export const mockAdapter = {
         },
         repository: {
           _id: 'r1',
-          name: 'github-insight-campus',
-          fullName: 'campus/github-insight-campus',
+          name: 'campus-tracer',
+          fullName: 'campus/campus-tracer',
           primaryLanguage: 'JavaScript',
         },
         reviewers: [
@@ -789,7 +789,7 @@ export const mockAdapter = {
         baseBranch: 'main',
         createdAt: new Date(Date.now() - 3600000 * 24 * 3).toISOString(),
         mergedAt: new Date(Date.now() - 3600000 * 24 * 2).toISOString(),
-        url: 'https://github.com/campus/github-insight-campus/pull/101',
+        url: 'https://github.com/campus/campus-tracer/pull/101',
       },
       {
         _id: 'pr-2',
@@ -811,8 +811,8 @@ export const mockAdapter = {
         },
         repository: {
           _id: 'r1',
-          name: 'github-insight-campus',
-          fullName: 'campus/github-insight-campus',
+          name: 'campus-tracer',
+          fullName: 'campus/campus-tracer',
           primaryLanguage: 'JavaScript',
         },
         reviewers: [
@@ -834,7 +834,7 @@ export const mockAdapter = {
         baseBranch: 'main',
         createdAt: new Date(Date.now() - 3600000 * 24).toISOString(),
         mergedAt: null,
-        url: 'https://github.com/campus/github-insight-campus/pull/102',
+        url: 'https://github.com/campus/campus-tracer/pull/102',
       },
       {
         _id: 'pr-3',
@@ -967,13 +967,13 @@ export const mockAdapter = {
         },
         repository: {
           _id: 'r1',
-          name: 'github-insight-campus',
-          fullName: 'campus/github-insight-campus',
+          name: 'campus-tracer',
+          fullName: 'campus/campus-tracer',
           primaryLanguage: 'JavaScript',
         },
         createdAt: new Date(Date.now() - 3600000 * 24 * 4).toISOString(),
         closedAt: null,
-        url: 'https://github.com/campus/github-insight-campus/issues/55',
+        url: 'https://github.com/campus/campus-tracer/issues/55',
       },
       {
         _id: 'iss-2',
@@ -995,13 +995,13 @@ export const mockAdapter = {
         },
         repository: {
           _id: 'r1',
-          name: 'github-insight-campus',
-          fullName: 'campus/github-insight-campus',
+          name: 'campus-tracer',
+          fullName: 'campus/campus-tracer',
           primaryLanguage: 'JavaScript',
         },
         createdAt: new Date(Date.now() - 3600000 * 24 * 10).toISOString(),
         closedAt: new Date(Date.now() - 3600000 * 24 * 2).toISOString(),
-        url: 'https://github.com/campus/github-insight-campus/issues/56',
+        url: 'https://github.com/campus/campus-tracer/issues/56',
       },
     ]
 

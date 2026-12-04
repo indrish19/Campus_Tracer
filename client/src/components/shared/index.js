@@ -1,4 +1,5 @@
 export { default as CosmicBackground } from './CosmicBackground'
+export { default as BrandLogo } from './BrandLogo'
 export { default as OutlinedTitle } from './OutlinedTitle'
 export { default as PageHeader } from './PageHeader'
 export { default as Button } from './Button'

@@ -193,7 +193,7 @@ export class GitHubService {
     const serverToken = env.GITHUB_SERVER_TOKEN || process.env.GITHUB_SERVER_TOKEN || "";
     const headers = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "GitHub-Insight-Campus/1.0.0",
+      "User-Agent": "Campus-Tracer/1.0.0",
       ...(serverToken ? { Authorization: `Bearer ${serverToken}` } : {}),
     };
 
@@ -304,7 +304,7 @@ export class GitHubService {
     const serverToken = env.GITHUB_SERVER_TOKEN || process.env.GITHUB_SERVER_TOKEN || "";
     const headers = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "GitHub-Insight-Campus/1.0.0",
+      "User-Agent": "Campus-Tracer/1.0.0",
       ...(serverToken ? { Authorization: `Bearer ${serverToken}` } : {}),
     };
 

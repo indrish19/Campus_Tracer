@@ -17,10 +17,10 @@ import {
   Bell,
   Settings,
   LogOut,
-  Compass,
   X,
 } from 'lucide-react'
 import { useUiStore } from '../../state/uiStore'
+import BrandLogo from '../shared/BrandLogo'
 
 export default function AppSidebar({ session, mobileOpen, onCloseMobile, onSignOut }) {
   const { sidebarCollapsed } = useUiStore()
@@ -68,12 +68,11 @@ export default function AppSidebar({ session, mobileOpen, onCloseMobile, onSignO
             onClick={onCloseMobile}
             className="flex items-center gap-2.5 font-bold font-sans text-xl tracking-tight text-text hover:opacity-90 min-w-0"
           >
-            <span className="p-1.5 rounded-lg bg-accent-soft border border-accent/30 shrink-0">
-              <Compass className="w-5 h-5 text-accent" />
-            </span>
+            <BrandLogo className="w-7 h-7 shrink-0" />
             {!sidebarCollapsed && (
               <span className="truncate whitespace-nowrap">
-                GitHub Insight<span className="text-accent">.</span>
+                <span className="text-text dark:text-white">Campus</span>{' '}
+                <span className="text-accent">Tracer</span>
               </span>
             )}
           </Link>
@@ -154,10 +153,10 @@ export default function AppSidebar({ session, mobileOpen, onCloseMobile, onSignO
                 v1.0
               </span>
             </div>
-            <div className="text-[10px] text-text-muted font-medium">GitHub Insight Campus</div>
+            <div className="text-[10px] text-text-muted font-medium">Campus Tracer</div>
           </div>
         ) : (
-          <div className="flex justify-center mb-1" title="Academic Edition v1.0 • GitHub Insight Campus">
+          <div className="flex justify-center mb-1" title="Academic Edition v1.0 • Campus Tracer">
             <span className="text-[9px] font-mono font-bold px-1 py-0.5 rounded bg-accent-soft text-accent border border-accent/30">
               v1.0
             </span>

@@ -1,6 +1,6 @@
-# GitHub Insight Campus
+# Campus Tracer
 
-GitHub Insight Campus is a campus mentoring and growth tool. The frontend is presented as **Campus Atlas**: student work is a district in a shared city, with calm, explainable views for students, mentors, and coordinators. It is not a grading or commit-ranking system.
+Campus Tracer is a campus mentoring and growth tool. The frontend provides calm, explainable views for students, mentors, and coordinators. It is not a grading or commit-ranking system.
 
 ## Run the frontend demo
 

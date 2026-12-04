@@ -7,7 +7,7 @@ test.describe('Student User Journey', () => {
 
   test('signs in as student demo and navigates through core student modules', async ({ page }) => {
     // Check page title and login card
-    await expect(page.locator('h1')).toContainText('Sign in to Campus');
+    await expect(page.locator('h1')).toContainText('Sign in to Campus Tracer');
 
     // Fast-sign in using Demo Student
     const studentDemoBtn = page.getByRole('button', { name: 'Student Demo' });

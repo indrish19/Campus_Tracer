@@ -263,7 +263,7 @@ export const httpAdapter = {
     ],
     views: [
       { viewer: 'Campus Mentors', reason: 'Department mentorship telemetry', date: new Date().toISOString() },
-      { viewer: 'Campus Insight service', reason: 'Scheduled repository sync', date: new Date().toISOString() },
+      { viewer: 'Campus Tracer service', reason: 'Scheduled repository sync', date: new Date().toISOString() },
     ],
   })),
   // BACKEND SLOT: GET /api/v1/club/events -> events

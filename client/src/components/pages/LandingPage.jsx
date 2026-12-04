@@ -15,6 +15,7 @@ import {
   GitBranch,
 } from 'lucide-react'
 import CosmicBackground from '../shared/CosmicBackground'
+import BrandLogo from '../shared/BrandLogo'
 import OutlinedTitle from '../shared/OutlinedTitle'
 import Button from '../shared/Button'
 import GlassCard from '../shared/GlassCard'
@@ -175,7 +176,7 @@ export default function LandingPage() {
               transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
               className="mb-6"
             >
-              <OutlinedTitle size="xl">GITHUB INSIGHT CAMPUS</OutlinedTitle>
+              <OutlinedTitle size="xl">CAMPUS TRACER</OutlinedTitle>
             </motion.div>
 
             {/* Subtitle */}
@@ -395,8 +396,12 @@ export default function LandingPage() {
       <footer className="relative z-10 py-12 px-6 border-t border-border bg-surface text-text font-sans text-xs">
         <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex flex-col items-center md:items-start gap-1">
-            <Link to="/" className="text-xl font-extrabold tracking-tight text-text">
-              GitHub Insight<span className="text-accent">.</span>
+            <Link to="/" className="flex items-center gap-2 text-xl font-extrabold tracking-tight text-text">
+              <BrandLogo className="w-6 h-6 shrink-0" />
+              <span>
+                <span className="text-text dark:text-white">Campus</span>{' '}
+                <span className="text-accent">Tracer</span>
+              </span>
             </Link>
             <span className="text-text-muted">
               Department of Computer Science & Engineering · Campus Edition
@@ -423,7 +428,7 @@ export default function LandingPage() {
         </div>
 
         <div className="max-w-[1200px] mx-auto mt-8 pt-6 border-t border-border text-center text-text-muted text-[11px]">
-          © {new Date().getFullYear()} GitHub Insight Campus. All rights reserved. CSE Department Developer Telemetry.
+          © {new Date().getFullYear()} Campus Tracer. All rights reserved. CSE Department Developer Telemetry.
         </div>
       </footer>
     </div>

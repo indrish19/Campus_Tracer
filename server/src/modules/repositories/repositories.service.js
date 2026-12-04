@@ -183,7 +183,7 @@ export class RepositoryService {
     try {
       const headers = {
         Accept: "application/vnd.github.v3+json",
-        "User-Agent": "GitHub-Insight-Campus",
+        "User-Agent": "Campus-Tracer",
       };
       if (serverToken) {
         headers.Authorization = `Bearer ${serverToken}`;

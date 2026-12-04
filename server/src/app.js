@@ -111,7 +111,7 @@ app.use(express.urlencoded({ extended: true, limit: "16kb" }));
 
 // Root route
 app.get("/", (req, res) => {
-  return new ApiResponse(200, "GitHub Insight Campus API is running").send(res);
+  return new ApiResponse(200, "Campus Tracer API is running").send(res);
 });
 
 // Human-readable DB connection states

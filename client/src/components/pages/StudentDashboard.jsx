@@ -278,7 +278,7 @@ export default function StudentDashboard({ session, notify }) {
                 WELCOME ONBOARDING · 3 QUICK STEPS
               </span>
               <h2 className="text-base font-bold font-heading text-text mt-0.5">
-                Welcome to your personal GitHub Insight workspace
+                Welcome to your personal Campus Tracer workspace
               </h2>
             </div>
             <button

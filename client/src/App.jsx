@@ -69,6 +69,62 @@ const CohortsPage = lazyNamed(loadFeaturePages, 'CohortsPage')
 const ReportsPage = lazyNamed(loadFeaturePages, 'ReportsPage')
 const ClubPage = lazyNamed(loadFeaturePages, 'ClubPage')
 
+const PAGE_TITLES = {
+  '/': 'Campus Tracer',
+  '/login': 'Sign in · Campus Tracer',
+  '/register': 'Create Account · Campus Tracer',
+  '/forgot-password': 'Reset Password · Campus Tracer',
+  '/reset-password': 'Choose New Password · Campus Tracer',
+  '/pending-approval': 'Pending Approval · Campus Tracer',
+  '/styleguide': 'Styleguide · Campus Tracer',
+  '/403': 'Access Restricted · Campus Tracer',
+  '/404': 'Page Not Found · Campus Tracer',
+  '/student/home': 'My Dashboard · Campus Tracer',
+  '/student/contributions': 'Contribution Graph · Campus Tracer',
+  '/student/repositories': 'My Repositories · Campus Tracer',
+  '/student/activity': 'My Activity · Campus Tracer',
+  '/student/skills': 'My Skills · Campus Tracer',
+  '/student/leaderboard': 'Leaderboard · Campus Tracer',
+  '/student/rankings': 'Rankings · Campus Tracer',
+  '/student/achievements': 'Achievements · Campus Tracer',
+  '/student/settings': 'Profile & Settings · Campus Tracer',
+  '/student/projects': 'Projects · Campus Tracer',
+  '/student/project-tracker': 'Project Tracker · Campus Tracer',
+  '/student/weekly-report': 'Weekly Report · Campus Tracer',
+  '/student/data-passport': 'Data Passport · Campus Tracer',
+  '/student/notifications': 'Notifications · Campus Tracer',
+  '/student/commits': 'Commits · Campus Tracer',
+  '/student/pull-requests': 'Pull Requests · Campus Tracer',
+  '/student/issues': 'Issues · Campus Tracer',
+  '/admin/dashboard': 'Dashboard · Campus Tracer',
+  '/admin/students': 'Students · Campus Tracer',
+  '/admin/students/new': 'Register Student · Campus Tracer',
+  '/admin/repositories': 'Repositories · Campus Tracer',
+  '/admin/commits': 'Commits · Campus Tracer',
+  '/admin/pull-requests': 'Pull Requests · Campus Tracer',
+  '/admin/issues': 'Issues · Campus Tracer',
+  '/admin/rankings': 'Rankings · Campus Tracer',
+  '/admin/analytics': 'Analytics · Campus Tracer',
+  '/admin/reports': 'Reports · Campus Tracer',
+  '/admin/alerts': 'Alerts · Campus Tracer',
+  '/admin/sync': 'Sync Manager · Campus Tracer',
+  '/admin/settings': 'Settings · Campus Tracer',
+  '/admin/faculty': 'Faculty · Campus Tracer',
+  '/admin/audit': 'Audit Log · Campus Tracer',
+  '/faculty': 'Dashboard · Campus Tracer',
+}
+
+function resolvePageTitle(pathname) {
+  if (PAGE_TITLES[pathname]) return PAGE_TITLES[pathname]
+  const segment = pathname.split('/').filter(Boolean).pop()
+  if (!segment) return 'Campus Tracer'
+  const label = segment
+    .split('-')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+  return `${label} · Campus Tracer`
+}
+
 function Loading() {
   return (
     <div
@@ -81,7 +137,7 @@ function Loading() {
         <span className="w-3 h-3 rounded-full bg-accent animate-pulse" />
         <span className="w-3 h-3 rounded-full bg-text animate-pulse" />
       </div>
-      <span className="text-xs font-mono text-text-muted tracking-wider uppercase">Loading Campus...</span>
+      <span className="text-xs font-mono text-text-muted tracking-wider uppercase">Loading Campus Tracer...</span>
     </div>
   )
 }
@@ -219,6 +275,10 @@ export default function App() {
   const location = useLocation()
   const [session, setSession] = useState(undefined)
   const sessionEnded = new URLSearchParams(location.search).get('ended') === '1'
+
+  useEffect(() => {
+    document.title = resolvePageTitle(location.pathname)
+  }, [location.pathname])
 
   useEffect(() => {
     let active = true

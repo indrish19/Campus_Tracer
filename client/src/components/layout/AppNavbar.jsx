@@ -18,6 +18,7 @@ import { useUiStore } from '../../state/uiStore'
 import { useNotifications } from '../../hooks/useCampusData'
 import { api } from '../../services/api'
 import Badge from '../shared/Badge'
+import BrandLogo from '../shared/BrandLogo'
 
 export default function AppNavbar({
   session,
@@ -97,9 +98,13 @@ export default function AppNavbar({
         {/* Small Brand visible on mobile */}
         <Link
           to={isStudent ? '/student/home' : '/admin/dashboard'}
-          className="md:hidden font-extrabold text-base font-sans tracking-tight text-text"
+          className="md:hidden flex items-center gap-2 font-extrabold text-base font-sans tracking-tight text-text"
         >
-          GitHub Insight<span className="text-accent">.</span>
+          <BrandLogo className="w-6 h-6 shrink-0" />
+          <span>
+            <span className="text-text dark:text-white">Campus</span>{' '}
+            <span className="text-accent">Tracer</span>
+          </span>
         </Link>
 
         {/* Distinct Role Portal Badge */}

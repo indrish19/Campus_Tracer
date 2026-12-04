@@ -6,9 +6,9 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
-  Compass,
 } from 'lucide-react'
 import CosmicBackground from '../shared/CosmicBackground'
+import BrandLogo from '../shared/BrandLogo'
 import Button from '../shared/Button'
 import GlassCard from '../shared/GlassCard'
 import { Input } from '../shared/Input'
@@ -280,11 +280,9 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
             to="/"
             className="flex items-center gap-2.5 font-extrabold text-2xl font-sans tracking-tight text-white hover:opacity-90"
           >
-            <span className="p-1.5 rounded-lg bg-[#c8102e]/60 border border-white/20">
-              <Compass className="w-5 h-5 text-white" />
-            </span>
+            <BrandLogo className="w-7 h-7 shrink-0" />
             <span>
-              GitHub Insight<span className="text-[#ff4d6a]">.</span>
+              Campus <span className="text-[#ff4d6a]">Tracer</span>
             </span>
           </Link>
 
@@ -311,9 +309,12 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
             )}
 
             <div className="text-center mb-7">
+              <div className="flex justify-center mb-3">
+                <BrandLogo className="w-11 h-11" />
+              </div>
               <span className="section-eyebrow text-accent font-semibold">PORTAL ACCESS</span>
               <h1 className="font-heading text-2xl md:text-3xl font-extrabold text-text tracking-tight">
-                Sign in to Campus
+                Sign in to Campus Tracer
               </h1>
               <p className="text-xs text-text-muted mt-1">
                 Sign in with your account — the server automatically routes your role

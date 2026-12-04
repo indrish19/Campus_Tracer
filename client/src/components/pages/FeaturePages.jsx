@@ -394,7 +394,7 @@ export function StudentProjects({ notify }) {
                 label="Linked Repository"
                 value={draft.repository}
                 onChange={(e) => setDraft({ ...draft, repository: e.target.value })}
-                placeholder="github-insight-campus"
+                placeholder="campus-tracer"
               />
             </>
           )}
@@ -792,7 +792,7 @@ export function PortfolioPage({ notify }) {
             </div>
           </div>
           <div className="text-[11px] text-text-muted pt-4 border-t border-border mt-6">
-            Shareable link: https://insight.campus.edu/p/aaravdev1
+            Shareable link: https://tracer.campus.edu/p/aaravdev1
           </div>
         </GlassCard>
       </div>
@@ -825,7 +825,7 @@ export function PrivacyPage() {
       <PageHeader
         eyebrow="TRANSPARENCY FIRST"
         title="Your Data Passport"
-        description="GitHub Insight Campus operates on privacy-preserving principles. You control what is shared."
+        description="Campus Tracer operates on privacy-preserving principles. You control what is shared."
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

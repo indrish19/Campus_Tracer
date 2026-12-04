@@ -1,6 +1,6 @@
-# GitHub Insight Campus - Backend API
+# Campus Tracer - Backend API
 
-Backend service for **GitHub Insight Campus**, a platform enabling university computer science departments to track, analyze, and visualize student GitHub activity with role-based access for students, faculty, coordinators, and administrators.
+Backend service for **Campus Tracer**, a platform enabling university computer science departments to track, analyze, and visualize student GitHub activity with role-based access for students, faculty, coordinators, and administrators.
 
 ---
 

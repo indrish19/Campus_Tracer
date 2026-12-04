@@ -5,7 +5,7 @@ test.describe('Landing & Styleguide Journey', () => {
     await page.goto('/');
 
     // Check title and Brand
-    await expect(page.locator('body')).toContainText('GitHub Insight');
+    await expect(page.locator('body')).toContainText('Campus Tracer');
 
     // Verify Outlined Display title in Hero
     await expect(page.locator('.outlined-title-box, h1')).toBeVisible();
