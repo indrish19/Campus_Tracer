@@ -74,6 +74,20 @@ const staffSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    resetPasswordTokenHash: {
+      type: String,
+      select: false,
+      default: null,
+    },
+    resetPasswordExpiresAt: {
+      type: Date,
+      select: false,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -111,6 +125,7 @@ staffSchema.methods.generateAuthToken = function (expiresIn = "15m") {
       role: this.role,
       username: this.username,
       type: "staff",
+      tokenVersion: this.tokenVersion || 0,
     },
     env.JWT_SECRET,
     { expiresIn }

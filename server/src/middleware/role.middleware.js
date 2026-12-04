@@ -69,6 +69,12 @@ export const requireRole = (...roles) => {
       );
     }
 
+    if (currentRole === "student" && req.user.status === "pending") {
+      return next(
+        new ApiError(403, "Your account is awaiting administrator approval.")
+      );
+    }
+
     next();
   };
 };
@@ -131,3 +137,20 @@ export const ownerOrStaff = (paramKey = "id") => {
 };
 
 export const enforceSelfOrPrivileged = ownerOrStaff;
+
+/**
+ * Strictly restricts `/me` endpoints to the authenticated student's own record.
+ */
+export const enforceMeOnly = (req, res, next) => {
+  if (!req.user) {
+    return next(new ApiError(401, "Authentication required."));
+  }
+  if (req.user.role !== "student") {
+    return next(new ApiError(403, "Student profile access required."));
+  }
+  if (req.user.status === "pending") {
+    return next(new ApiError(403, "Your account is awaiting administrator approval."));
+  }
+  req.params.id = req.user._id.toString();
+  next();
+};

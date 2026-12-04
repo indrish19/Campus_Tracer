@@ -51,6 +51,24 @@ const DEFAULT_SETTINGS = [
       useAuthenticatedHeader: true,
     },
   },
+  {
+    key: "require_approval",
+    value: {
+      enabled: false,
+    },
+  },
+  {
+    key: "allowed_email_domains",
+    value: {
+      domains: env.ALLOWED_EMAIL_DOMAINS,
+    },
+  },
+  {
+    key: "inactivity_rule",
+    value: {
+      days: 14,
+    },
+  },
 ];
 
 export async function initDb(options = { exitOnComplete: true }) {

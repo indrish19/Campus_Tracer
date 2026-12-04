@@ -83,12 +83,19 @@ const studentSchema = new mongoose.Schema(
     githubId: {
       type: String,
       default: null,
-      index: true,
     },
     githubVerified: {
       type: Boolean,
       default: false,
       index: true,
+    },
+    githubVerifiedAt: {
+      type: Date,
+      default: null,
+    },
+    githubFollowers: {
+      type: Number,
+      default: 0,
     },
     avatarUrl: {
       type: String,
@@ -118,9 +125,51 @@ const studentSchema = new mongoose.Schema(
     ],
     status: {
       type: String,
-      enum: ["enrolled", "active", "inactive", "suspended"],
+      enum: ["enrolled", "pending", "active", "inactive", "suspended"],
       default: "active",
       index: true,
+    },
+    consentGiven: {
+      type: Boolean,
+      default: false,
+    },
+    consentAt: {
+      type: Date,
+      default: null,
+    },
+    showOnLeaderboard: {
+      type: Boolean,
+      default: true,
+    },
+    weeklyGoal: {
+      type: Number,
+      default: 10,
+    },
+    onboardingCompleted: {
+      type: Boolean,
+      default: false,
+    },
+    facultyNotes: [
+      {
+        authorId: { type: mongoose.Schema.Types.ObjectId, ref: "Staff", default: null },
+        authorName: { type: String, default: "Faculty" },
+        note: { type: String, required: true, trim: true, maxlength: 1000 },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    resetPasswordTokenHash: {
+      type: String,
+      select: false,
+      default: null,
+    },
+    resetPasswordExpiresAt: {
+      type: Date,
+      select: false,
+      default: null,
     },
     passwordHash: {
       type: String,
@@ -243,13 +292,21 @@ studentSchema.pre("validate", function () {
   if (this.avatarUrl && !this.avatar) this.avatar = this.avatarUrl;
   if (this.avatar && !this.avatarUrl) this.avatarUrl = this.avatar;
   if (this.status) {
-    this.isActive = this.status === "active" || this.status === "enrolled";
+    this.isActive = ["active", "enrolled", "pending"].includes(this.status);
   } else if (this.isActive !== undefined) {
     this.status = this.isActive ? "active" : "inactive";
   }
 });
 
-// Compound indexes for fast admin querying and filtering
+// Compound & unique partial indexes for fast querying and identity uniqueness
+studentSchema.index(
+  { githubId: 1 },
+  {
+    name: "githubId_unique_string",
+    unique: true,
+    partialFilterExpression: { githubId: { $type: "string" } },
+  }
+);
 studentSchema.index({ department: 1, batch: 1, status: 1 });
 studentSchema.index({ department: 1, status: 1 });
 studentSchema.index({ fullName: "text", rollNumber: "text", githubUsername: "text" });
@@ -275,6 +332,7 @@ studentSchema.methods.generateAuthToken = function (expiresIn = "7d") {
       username: this.githubUsername,
       name: this.fullName || this.name,
       type: "student",
+      tokenVersion: this.tokenVersion || 0,
     },
     env.JWT_SECRET,
     {

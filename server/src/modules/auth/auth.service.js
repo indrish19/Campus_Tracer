@@ -7,6 +7,7 @@ import { Student } from "../../models/Student.js";
 import { Staff } from "../../models/Staff.js";
 import { GithubAccount } from "../../models/GithubAccount.js";
 import { AuditLog } from "../../models/AuditLog.js";
+import { Setting } from "../../models/Setting.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { env } from "../../config/env.js";
 import { encryptToken, decryptToken } from "../../utils/encryptToken.js";
@@ -14,6 +15,54 @@ import { dispatchInitialSync } from "../../queues/github.queue.js";
 import { logger } from "../../utils/logger.js";
 
 const DUMMY_BCRYPT_HASH = bcrypt.hashSync("TimingEqualizerDummy#2026!", 12);
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getOAuthStateSecret() {
+  return env.SESSION_SECRET || env.JWT_SECRET;
+}
+
+function signOAuthState(mode = "login") {
+  const payload = {
+    n: crypto.randomBytes(16).toString("hex"),
+    m: mode === "register" ? "register" : "login",
+    ts: Date.now(),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getOAuthStateSecret())
+    .update(encoded)
+    .digest("hex");
+  return `${encoded}.${sig}`;
+}
+
+function verifyOAuthState(stateToken) {
+  if (!stateToken || typeof stateToken !== "string" || !stateToken.includes(".")) {
+    return null;
+  }
+  const [encoded, sig] = stateToken.split(".");
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto
+    .createHmac("sha256", getOAuthStateSecret())
+    .update(encoded)
+    .digest("hex");
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!parsed?.ts || Date.now() - parsed.ts > 15 * 60 * 1000) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 function makeAuthError(statusCode, message, { code, fieldErrors } = {}) {
   const err = new ApiError(statusCode, message);
@@ -36,13 +85,11 @@ function formatZodFieldErrors(zodError) {
 
 export class AuthService {
   /**
-   * Generates the GitHub OAuth authorization URL with a random CSRF state
+   * Generates the GitHub OAuth authorization URL with HMAC-signed CSRF state and PKCE challenge
    */
-  /**
-   * Generates the GitHub OAuth authorization URL with CSRF state and PKCE challenge
-   */
-  getGithubAuthorizeUrl() {
-    const state = crypto.randomBytes(24).toString("hex");
+  getGithubAuthorizeUrl(options = {}) {
+    const mode = options.mode === "register" ? "register" : "login";
+    const state = signOAuthState(mode);
     const codeVerifier = crypto.randomBytes(32).toString("base64url");
     const codeChallenge = crypto
       .createHash("sha256")
@@ -50,7 +97,8 @@ export class AuthService {
       .digest("base64url");
 
     const baseUrl = "https://github.com/login/oauth/authorize";
-    const redirectUri = `${env.CLIENT_URL.replace(/:\d+$/, ":5000")}/api/auth/github/callback`;
+    const originBase = (options.callbackOrigin || env.CLIENT_URL).replace(/\/+$/, "");
+    const redirectUri = process.env.GITHUB_CALLBACK_URL || `${originBase}/api/auth/github/callback`;
     const params = new URLSearchParams({
       client_id: env.GITHUB_CLIENT_ID,
       state,
@@ -64,19 +112,17 @@ export class AuthService {
       url: `${baseUrl}?${params.toString()}`,
       state,
       codeVerifier,
+      mode,
     };
   }
 
   /**
-   * Handles GitHub OAuth callback for the student account claim flow.
-   * Looks up a registered Student by githubId OR case-insensitive githubUsername.
-   * If not found -> error=not_registered (NEVER creates a student).
-   * If deactivated -> error=suspended.
-   * If active -> sets githubId, marks githubVerified=true and ownershipVerifiedAt on first claim,
-   * encrypts token, issues session, and writes an AuditLog.
+   * Handles GitHub OAuth callback for both self-registration verification and login.
+   * Uses HMAC-signed state + double-submit cookie verification (CSRF protection).
    */
   async handleGithubCallback(code, state, cookieState, cookieVerifier, reqMeta = {}) {
-    if (!state || !cookieState || state !== cookieState) {
+    const parsedState = verifyOAuthState(state);
+    if (!state || !cookieState || state !== cookieState || !parsedState) {
       throw new ApiError(
         400,
         "Invalid or expired OAuth state parameter (CSRF protection failed)."
@@ -124,7 +170,7 @@ export class AuthService {
       throw new ApiError(502, "No access token returned by GitHub.");
     }
 
-    // 2. Fetch authenticated GitHub user profile
+    // 2. Fetch authenticated GitHub user profile (real numeric GitHub ID + stats)
     let githubUser;
     try {
       const userRes = await axios.get("https://api.github.com/user", {
@@ -142,20 +188,73 @@ export class AuthService {
     const githubIdStr = String(githubUser.id);
     const loginLower = githubUser.login.toLowerCase();
 
-    // 3. Look up registered Student by githubId OR case-insensitive githubUsername
-    let student = await Student.findOne({
-      $or: [
-        { githubId: githubIdStr },
-        { githubUsername: loginLower },
-        { githubUsername: new RegExp(`^${githubUser.login}$`, "i") },
+    // 3. Look up existing Student strictly by githubId (or unlinked legacy githubUsername)
+    const student = await Student.findOne({
+      $and: [
+        {
+          $or: [
+            { githubId: githubIdStr },
+            {
+              githubId: null,
+              githubUsername: new RegExp(`^${escapeRegex(loginLower)}$`, "i"),
+            },
+          ],
+        },
+        { deletedAt: null },
       ],
     });
 
-    // 4. NOT REGISTERED: Never create student from OAuth callback!
+    const buildRegSessionToken = () => {
+      let encryptedAccessToken = "";
+      let encryptedRefreshToken = null;
+      try {
+        encryptedAccessToken = encryptToken(access_token);
+        encryptedRefreshToken = refresh_token ? encryptToken(refresh_token) : null;
+      } catch (encErr) {
+        logger.warn(`Registration OAuth token encryption notice: ${encErr.message}`);
+      }
+      return jwt.sign(
+        {
+          purpose: "github_self_register",
+          githubId: githubIdStr,
+          githubUsername: loginLower,
+          displayName: githubUser.name || githubUser.login,
+          avatarUrl: githubUser.avatar_url || "",
+          profileUrl: githubUser.html_url || `https://github.com/${githubUser.login}`,
+          email: githubUser.email ? githubUser.email.toLowerCase() : "",
+          publicRepos: githubUser.public_repos || 0,
+          followers: githubUser.followers || 0,
+          bio: githubUser.bio || "",
+          encryptedAccessToken,
+          encryptedRefreshToken,
+          tokenExpiresAt: expires_in ? new Date(Date.now() + expires_in * 1000).toISOString() : null,
+          verifiedAt: new Date().toISOString(),
+        },
+        env.JWT_SECRET,
+        { expiresIn: "30m" }
+      );
+    };
+
+    // 4A. Self-registration verification flow (/register Step 2)
+    if (parsedState.m === "register") {
+      if (student) {
+        return {
+          redirectUrl: "/register?step=2&oauthError=github_already_linked",
+        };
+      }
+      const githubRegToken = buildRegSessionToken();
+      return {
+        mode: "register",
+        githubRegToken,
+        redirectUrl: "/register?step=2&github=verified",
+      };
+    }
+
+    // 4B. Login flow ("Continue with GitHub"): if unlinked, send to /register Step 2 prefilled
     if (!student) {
       await AuditLog.create({
         actorId: null,
-        action: "STUDENT_CLAIM_FAILED_UNREGISTERED",
+        action: "GITHUB_OAUTH_UNLINKED_REDIRECT_REGISTER",
         targetType: "Student",
         details: {
           githubUsername: githubUser.login,
@@ -165,13 +264,16 @@ export class AuthService {
         userAgent: reqMeta.userAgent || "",
       });
 
+      const githubRegToken = buildRegSessionToken();
       return {
-        redirectError: "not_registered",
+        mode: "register_prefill",
+        githubRegToken,
+        redirectUrl: "/register?step=2&github=prefilled",
       };
     }
 
-    // 5. SUSPENDED / INACTIVE: Block access
-    if (student.status === "inactive" || student.isActive === false) {
+    // 5. Suspended / Inactive: Block access
+    if (student.status === "suspended" || student.status === "inactive" || student.isActive === false) {
       await AuditLog.create({
         actorId: student._id,
         actorRole: "student",
@@ -192,14 +294,24 @@ export class AuthService {
       };
     }
 
-    // 6. FOUND AND ACTIVE: Update verification and claim status
-    const isFirstClaim = !student.githubVerified || !student.ownershipVerifiedAt;
-    student.githubId = githubIdStr;
-    student.githubVerified = true;
-    if (!student.ownershipVerifiedAt) {
-      student.ownershipVerifiedAt = new Date();
+    if (student.status === "pending") {
+      return {
+        redirectUrl: "/pending-approval",
+      };
     }
-    if (!student.avatarUrl && githubUser.avatar_url) {
+
+    // 6. FOUND AND ACTIVE: Update verification and token status
+    const isFirstClaim = !student.githubVerified || !student.ownershipVerifiedAt;
+    const now = new Date();
+    student.githubId = githubIdStr;
+    student.githubUsername = loginLower;
+    student.githubVerified = true;
+    student.githubVerifiedAt = student.githubVerifiedAt || now;
+    student.ownershipVerifiedAt = student.ownershipVerifiedAt || now;
+    student.githubFollowers = githubUser.followers ?? student.githubFollowers ?? 0;
+    student.publicRepoCount = githubUser.public_repos ?? student.publicRepoCount ?? 0;
+    student.lastLoginAt = now;
+    if (githubUser.avatar_url) {
       student.avatarUrl = githubUser.avatar_url;
       student.avatar = githubUser.avatar_url;
     }
@@ -207,7 +319,7 @@ export class AuthService {
       student.bio = githubUser.bio;
     }
 
-    // Store encrypted tokens (AES-256-GCM) in GithubAccount only if user access is needed
+    // Store encrypted tokens (AES-256-GCM) in GithubAccount
     if (access_token) {
       try {
         const encryptedAccessToken = encryptToken(access_token);
@@ -246,10 +358,10 @@ export class AuthService {
 
     await student.save();
 
-    // 7. Issue session: 15m JWT + 7d refresh token
+    // 7. Issue short-lived 15m JWT + 7d refresh token
     const token = student.generateAuthToken("15m");
     const refreshToken = jwt.sign(
-      { id: student._id, type: "student", role: "student" },
+      { id: student._id, type: "student", role: "student", tokenVersion: student.tokenVersion || 0 },
       env.JWT_SECRET,
       { expiresIn: "7d" }
     );
@@ -275,6 +387,7 @@ export class AuthService {
       student,
       token,
       refreshToken,
+      redirectUrl: "/student/home",
     };
   }
 
@@ -540,6 +653,7 @@ export class AuthService {
         role: staff.role,
         username: staff.username,
         type: "staff",
+        tokenVersion: staff.tokenVersion || 0,
       },
       env.JWT_SECRET,
       { expiresIn: "7d" }
@@ -568,43 +682,74 @@ export class AuthService {
   }
 
   /**
-   * Change password for Staff
+   * Change password for Staff (12+ chars) or Student (8+ chars, upper/lower/number)
    */
-  async changePassword(userId, { currentPassword, newPassword }, reqMeta = {}) {
-    const ChangePasswordSchema = z.object({
-      currentPassword: z
-        .string({ required_error: "Current password is required" })
-        .min(1, "Current password is required"),
-      newPassword: z
-        .string({ required_error: "New password is required" })
-        .min(12, "New password must be at least 12 characters long"),
-    });
+  async changePassword(userId, { currentPassword, newPassword }, reqMeta = {}, userType = null) {
+    let staff = userType !== "student" ? await Staff.findById(userId).select("+password") : null;
+    if (staff) {
+      const StaffPasswordSchema = z.object({
+        currentPassword: z.string().min(1, "Current password is required"),
+        newPassword: z.string().min(12, "New password must be at least 12 characters long"),
+      });
+      const parsed = StaffPasswordSchema.parse({ currentPassword, newPassword });
+      const isMatch = await staff.comparePassword(parsed.currentPassword);
+      if (!isMatch) {
+        throw new ApiError(400, "Current password does not match.");
+      }
 
-    const parsed = ChangePasswordSchema.parse({ currentPassword, newPassword });
+      staff.password = await bcrypt.hash(parsed.newPassword, 12);
+      staff.mustChangePassword = false;
+      staff.tokenVersion = (staff.tokenVersion || 0) + 1;
+      await staff.save();
 
-    let staff = await Staff.findById(userId).select("+password");
-    if (!staff) {
+      try {
+        await AuditLog.create({
+          actorId: staff._id,
+          actorRole: staff.role,
+          action: "STAFF_PASSWORD_CHANGED",
+          targetType: "Staff",
+          targetId: staff._id.toString(),
+          details: { username: staff.username },
+          ipAddress: reqMeta.ip || "",
+          userAgent: reqMeta.userAgent || "",
+        });
+      } catch (_) {}
+
+      return { message: "Password updated successfully." };
+    }
+
+    const student = await Student.findById(userId).select("+passwordHash");
+    if (!student || student.deletedAt) {
       throw new ApiError(404, "User account not found.");
     }
 
-    const isMatch = await staff.comparePassword(parsed.currentPassword);
+    const StudentPasswordSchema = z.object({
+      currentPassword: z.string().min(1, "Current password is required"),
+      newPassword: z
+        .string()
+        .min(8, "New password must be at least 8 characters long")
+        .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+        .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+        .regex(/[0-9]/, "Password must contain at least one number"),
+    });
+    const parsed = StudentPasswordSchema.parse({ currentPassword, newPassword });
+    const isMatch = await student.comparePassword(parsed.currentPassword);
     if (!isMatch) {
       throw new ApiError(400, "Current password does not match.");
     }
 
-    const hashedPassword = await bcrypt.hash(parsed.newPassword, 12);
-    staff.password = hashedPassword;
-    staff.mustChangePassword = false;
-    await staff.save();
+    student.passwordHash = await bcrypt.hash(parsed.newPassword, 12);
+    student.tokenVersion = (student.tokenVersion || 0) + 1;
+    await student.save();
 
     try {
       await AuditLog.create({
-        actorId: staff._id,
-        actorRole: staff.role,
-        action: "STAFF_PASSWORD_CHANGED",
-        targetType: "Staff",
-        targetId: staff._id.toString(),
-        details: { username: staff.username },
+        actorId: student._id,
+        actorRole: "student",
+        action: "STUDENT_PASSWORD_CHANGED",
+        targetType: "Student",
+        targetId: student._id.toString(),
+        details: { rollNo: student.rollNumber || student.rollNo },
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
@@ -613,18 +758,144 @@ export class AuthService {
     return { message: "Password updated successfully." };
   }
 
-  async registerStudentAccount(payload, reqMeta = {}) {
+  /**
+   * Reads live public registration config (allowed email domains, approval mode, departments)
+   */
+  async getPublicAuthConfig() {
+    const [domainsSetting, approvalSetting] = await Promise.all([
+      Setting.findOne({ key: "allowed_email_domains" }).lean(),
+      Setting.findOne({ key: "require_approval" }).lean(),
+    ]);
+
+    const allowedEmailDomains =
+      Array.isArray(domainsSetting?.value?.domains) && domainsSetting.value.domains.length > 0
+        ? domainsSetting.value.domains.map((d) => String(d).trim().toLowerCase()).filter(Boolean)
+        : env.ALLOWED_EMAIL_DOMAINS;
+
+    const requireApproval =
+      typeof approvalSetting?.value === "boolean"
+        ? approvalSetting.value
+        : Boolean(approvalSetting?.value?.enabled);
+
+    return {
+      allowedEmailDomains,
+      requireApproval,
+      departments: ["CSE", "ECE", "EEE", "MECH", "CIVIL", "IT", "AIDS", "CSBS"],
+      batches: ["2024-2028", "2023-2027", "2022-2026", "2025-2029"],
+      rollNumberExample: "24341A05C3",
+    };
+  }
+
+  /**
+   * Decodes signed github_reg_session cookie for /register Step 2 card display
+   */
+  async getGithubRegisterStatus(githubRegToken) {
+    if (!githubRegToken) {
+      return { verified: false, github: null };
+    }
+    try {
+      const decoded = jwt.verify(githubRegToken, env.JWT_SECRET);
+      if (decoded.purpose !== "github_self_register" || !decoded.githubId) {
+        return { verified: false, github: null };
+      }
+
+      const existing = await Student.findOne({
+        githubId: String(decoded.githubId),
+        deletedAt: null,
+      })
+        .select("_id")
+        .lean();
+
+      if (existing) {
+        return {
+          verified: false,
+          alreadyLinked: true,
+          github: null,
+        };
+      }
+
+      return {
+        verified: true,
+        alreadyLinked: false,
+        github: {
+          githubId: String(decoded.githubId),
+          username: decoded.githubUsername,
+          displayName: decoded.displayName,
+          avatarUrl: decoded.avatarUrl,
+          profileUrl: decoded.profileUrl,
+          publicRepos: decoded.publicRepos || 0,
+          followers: decoded.followers || 0,
+          verifiedAt: decoded.verifiedAt,
+        },
+      };
+    } catch {
+      return { verified: false, github: null };
+    }
+  }
+
+  /**
+   * Self-registration endpoint (POST /api/auth/register).
+   * Requires OAuth-verified github_reg_session cookie (never trusts typed username).
+   */
+  async registerSelfServiceStudent(payload, githubRegToken, reqMeta = {}) {
+    if (!githubRegToken) {
+      throw makeAuthError(
+        400,
+        "Please connect and verify your GitHub account via OAuth before creating an account.",
+        { code: "GITHUB_NOT_VERIFIED" }
+      );
+    }
+
+    let ghSession;
+    try {
+      ghSession = jwt.verify(githubRegToken, env.JWT_SECRET);
+      if (ghSession.purpose !== "github_self_register" || !ghSession.githubId) {
+        throw new Error("Invalid session purpose");
+      }
+    } catch {
+      throw makeAuthError(
+        400,
+        "Your GitHub verification session expired. Please click Connect GitHub again.",
+        { code: "GITHUB_SESSION_EXPIRED" }
+      );
+    }
+
+    const { allowedEmailDomains, requireApproval } = await this.getPublicAuthConfig();
+    const rollRegex = new RegExp(env.ROLL_NUMBER_REGEX, "i");
+
     const RegisterSchema = z
       .object({
+        fullName: z
+          .string({ required_error: "Full name is required" })
+          .trim()
+          .min(2, "Full name must be at least 2 characters")
+          .max(100, "Full name cannot exceed 100 characters"),
         rollNo: z
           .string({ required_error: "Roll number is required" })
           .trim()
-          .min(1, "Roll number is required"),
+          .min(4, "Roll number is required")
+          .regex(rollRegex, "Invalid roll number format (e.g. 24341A05C3 or 24CS001)"),
         email: z
           .string({ required_error: "College email is required" })
           .trim()
           .toLowerCase()
-          .email("Please provide a valid college email address"),
+          .email("Please provide a valid college email address")
+          .refine(
+            (val) => {
+              const domain = val.split("@")[1] || "";
+              return allowedEmailDomains.includes(domain.toLowerCase());
+            },
+            {
+              message: `Email must end with an allowed college domain (${allowedEmailDomains.map((d) => `@${d}`).join(", ")})`,
+            }
+          ),
+        department: z.enum(["CSE", "ECE", "EEE", "MECH", "CIVIL", "IT", "AIDS", "CSBS"], {
+          errorMap: () => ({ message: "Please select a valid department" }),
+        }),
+        batch: z
+          .string({ required_error: "Batch/year is required" })
+          .trim()
+          .regex(/^\d{4}-\d{4}$/, "Batch must be in YYYY-YYYY format (e.g. 2024-2028)"),
         password: z
           .string({ required_error: "Password is required" })
           .min(8, "Password must be at least 8 characters long")
@@ -634,6 +905,11 @@ export class AuthService {
         confirmPassword: z
           .string({ required_error: "Please confirm your password" })
           .min(1, "Please confirm your password"),
+        consentAccepted: z.literal(true, {
+          errorMap: () => ({
+            message: "You must accept department public GitHub tracking consent to register.",
+          }),
+        }),
       })
       .refine((data) => data.password === data.confirmPassword, {
         path: ["confirmPassword"],
@@ -641,10 +917,14 @@ export class AuthService {
       });
 
     const validation = RegisterSchema.safeParse({
-      rollNo: payload?.rollNo ?? payload?.rollNumber ?? "",
+      fullName: payload?.fullName ?? payload?.name ?? "",
+      rollNo: (payload?.rollNo ?? payload?.rollNumber ?? "").toUpperCase(),
       email: payload?.email ?? payload?.universityEmail ?? "",
+      department: (payload?.department || "CSE").toUpperCase(),
+      batch: payload?.batch || "2024-2028",
       password: payload?.password ?? "",
       confirmPassword: payload?.confirmPassword ?? "",
+      consentAccepted: Boolean(payload?.consentAccepted ?? payload?.consentGiven),
     });
 
     if (!validation.success) {
@@ -653,113 +933,196 @@ export class AuthService {
       });
     }
 
-    const rollNo = validation.data.rollNo.toUpperCase();
+    const rollNumber = validation.data.rollNo.toUpperCase();
     const email = validation.data.email.toLowerCase();
+    const githubIdStr = String(ghSession.githubId);
+    const githubUsername = String(ghSession.githubUsername).toLowerCase();
 
-    const student = await Student.findOne({
+    // Enforce unique rollNo, email, and githubId / githubUsername
+    const existingConflict = await Student.findOne({
       $and: [
-        { $or: [{ rollNo }, { rollNumber: rollNo }] },
-        { $or: [{ email }, { universityEmail: email }] },
+        {
+          $or: [
+            { rollNumber },
+            { rollNo: rollNumber },
+            { universityEmail: email },
+            { email },
+            { githubId: githubIdStr },
+            { githubUsername },
+          ],
+        },
         { deletedAt: null },
       ],
-    }).select("+passwordHash");
+    }).lean();
 
-    if (!student) {
-      try {
-        await AuditLog.create({
-          actorId: null,
-          actorRole: "anonymous",
-          action: "STUDENT_REGISTER_NOT_ENROLLED",
-          targetType: "Student",
-          targetId: rollNo,
-          details: { rollNo, email },
-          ipAddress: reqMeta.ip || "",
-          userAgent: reqMeta.userAgent || "",
-        });
-      } catch (_) {}
-
-      throw makeAuthError(
-        403,
-        "We couldn't find an enrolment for this roll number and email. Ask your department admin to enroll you.",
-        { code: "NOT_ENROLLED" }
-      );
-    }
-
-    if (student.status === "suspended" || student.status === "inactive" || student.isActive === false) {
-      throw makeAuthError(
-        403,
-        "Your student account is suspended. Please contact your department administrator.",
-        { code: "SUSPENDED" }
-      );
-    }
-
-    if (student.passwordHash) {
+    if (existingConflict) {
+      const existingRoll = (existingConflict.rollNumber || existingConflict.rollNo || "").toUpperCase();
+      const existingEmail = (existingConflict.universityEmail || existingConflict.email || "").toLowerCase();
+      if (existingConflict.githubId === githubIdStr || existingConflict.githubUsername === githubUsername) {
+        throw makeAuthError(
+          409,
+          "This GitHub account is already linked to another registered student.",
+          { code: "GITHUB_ALREADY_LINKED", fieldErrors: { github: ["GitHub account already linked to a student."] } }
+        );
+      }
+      if (existingRoll === rollNumber) {
+        throw makeAuthError(
+          409,
+          `Roll number ${rollNumber} is already registered. Please sign in instead.`,
+          { code: "ALREADY_REGISTERED", fieldErrors: { rollNo: ["Roll number is already registered."] } }
+        );
+      }
       throw makeAuthError(
         409,
-        "You're already registered. Log in instead.",
-        { code: "ALREADY_REGISTERED" }
+        `College email ${email} is already registered. Please sign in instead.`,
+        { code: "ALREADY_REGISTERED", fieldErrors: { email: ["Email is already registered."] } }
       );
     }
 
     const passwordHash = await bcrypt.hash(validation.data.password, 12);
     const now = new Date();
-    student.passwordHash = passwordHash;
-    student.status = "active";
-    student.isActive = true;
-    student.registeredAt = now;
-    student.lastLoginAt = now;
-    student.failedAttempts = 0;
-    student.lockUntil = null;
-    await student.save();
+    const verifiedAt = ghSession.verifiedAt ? new Date(ghSession.verifiedAt) : now;
+    const initialStatus = requireApproval ? "pending" : "active";
+
+    const student = await Student.create({
+      fullName: validation.data.fullName,
+      name: validation.data.fullName,
+      rollNumber,
+      rollNo: rollNumber,
+      universityEmail: email,
+      email,
+      department: validation.data.department,
+      batch: validation.data.batch,
+      githubUsername,
+      githubId: githubIdStr,
+      githubVerified: true,
+      githubVerifiedAt: verifiedAt,
+      ownershipVerifiedAt: verifiedAt,
+      githubFollowers: ghSession.followers || 0,
+      publicRepoCount: ghSession.publicRepos || 0,
+      avatarUrl: ghSession.avatarUrl || "",
+      avatar: ghSession.avatarUrl || "",
+      bio: ghSession.bio || "",
+      trackAllPublicRepos: true,
+      passwordHash,
+      status: initialStatus,
+      isActive: true,
+      consentGiven: true,
+      consentAt: now,
+      registeredAt: now,
+      lastLoginAt: initialStatus === "active" ? now : null,
+      syncStatus: "pending",
+      tokenVersion: 0,
+    });
+
+    if (ghSession.encryptedAccessToken) {
+      try {
+        const account = await GithubAccount.create({
+          studentId: student._id,
+          githubId: githubIdStr,
+          username: githubUsername,
+          displayName: ghSession.displayName || validation.data.fullName,
+          avatarUrl: ghSession.avatarUrl || "",
+          profileUrl: ghSession.profileUrl || `https://github.com/${githubUsername}`,
+          email: ghSession.email || email,
+          accessToken: ghSession.encryptedAccessToken,
+          refreshToken: ghSession.encryptedRefreshToken || null,
+          tokenExpiresAt: ghSession.tokenExpiresAt ? new Date(ghSession.tokenExpiresAt) : null,
+          scope: ["read:user", "user:email"],
+          totalPublicRepos: ghSession.publicRepos || 0,
+          bio: ghSession.bio || "",
+          isActive: true,
+        });
+        student.githubAccountId = account._id;
+        await student.save();
+      } catch (ghErr) {
+        logger.warn(`GithubAccount create notice during self-registration: ${ghErr.message}`);
+      }
+    }
 
     try {
       await AuditLog.create({
         actorId: student._id,
         actorRole: "student",
-        action: "STUDENT_PASSWORD_REGISTERED",
+        action: "STUDENT_SELF_REGISTERED",
         targetType: "Student",
         targetId: student._id.toString(),
         details: {
-          rollNo: student.rollNumber || student.rollNo,
-          email: student.universityEmail || student.email,
+          rollNo: rollNumber,
+          email,
+          githubUsername,
+          githubId: githubIdStr,
+          status: initialStatus,
+          consentGiven: true,
         },
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
     } catch (_) {}
 
-    const token = student.generateAuthToken("7d");
-    const refreshToken = jwt.sign(
-      { id: student._id, type: "student", role: "student" },
-      env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
+    // Immediately enqueue initial GitHub sync (repos, commits, PRs, issues, languages, contribution calendar)
+    let syncDispatch = { queued: false, jobId: null };
+    try {
+      syncDispatch = await dispatchInitialSync(student._id, { mode: "initial" });
+    } catch (syncErr) {
+      logger.warn(`Initial sync dispatch notice for ${rollNumber}: ${syncErr.message}`);
+    }
+
+    const token = initialStatus === "active" ? student.generateAuthToken("15m") : null;
+    const refreshToken =
+      initialStatus === "active"
+        ? jwt.sign(
+            { id: student._id, type: "student", role: "student", tokenVersion: 0 },
+            env.JWT_SECRET,
+            { expiresIn: "7d" }
+          )
+        : null;
 
     return {
       student: {
         id: student._id.toString(),
-        name: student.fullName || student.name,
-        rollNo: student.rollNumber || student.rollNo,
+        name: student.fullName,
+        rollNo: student.rollNumber,
+        email: student.universityEmail,
+        role: "student",
+        status: initialStatus,
+        department: student.department,
+        batch: student.batch,
+        githubId: student.githubId,
+        githubUsername: student.githubUsername,
+        githubVerified: Boolean(student.githubVerified),
+        avatarUrl: student.avatarUrl,
+        syncStatus: student.syncStatus,
       },
+      pendingApproval: initialStatus === "pending",
+      redirectTo: initialStatus === "pending" ? "/pending-approval" : "/student/home",
+      syncDispatched: syncDispatch,
       token,
       refreshToken,
     };
   }
 
-  async loginStudent(payload, reqMeta = {}) {
-    const StudentLoginSchema = z.object({
+  /**
+   * Unified login (POST /api/auth/login):
+   * Server resolves real role (admin/faculty/coordinator vs student) from DB,
+   * ignoring client-selected tab hints other than returning portalMismatch for toast UX.
+   */
+  async loginUnified(payload, reqMeta = {}) {
+    const UnifiedLoginSchema = z.object({
       identifier: z
-        .string({ required_error: "Roll number or email is required" })
+        .string({ required_error: "Email, roll number, or username is required" })
         .trim()
-        .min(1, "Roll number or email is required"),
+        .min(1, "Email, roll number, or username is required"),
       password: z
         .string({ required_error: "Password is required" })
         .min(1, "Password is required"),
+      portalHint: z.enum(["student", "staff", "admin"]).optional(),
     });
 
-    const validation = StudentLoginSchema.safeParse({
-      identifier: payload?.identifier ?? payload?.email ?? payload?.rollNo ?? "",
+    const validation = UnifiedLoginSchema.safeParse({
+      identifier: payload?.identifier ?? payload?.email ?? payload?.username ?? payload?.rollNo ?? "",
       password: payload?.password ?? "",
+      portalHint: payload?.portalHint,
     });
 
     if (!validation.success) {
@@ -769,33 +1132,124 @@ export class AuthService {
     }
 
     const rawId = validation.data.identifier;
-    const upperId = rawId.toUpperCase();
     const lowerId = rawId.toLowerCase();
+    const upperId = rawId.toUpperCase();
+    const portalHint = validation.data.portalHint || null;
 
-    const student = await Student.findOne({
-      $and: [
-        {
-          $or: [
-            { rollNo: upperId },
-            { rollNumber: upperId },
-            { email: lowerId },
-            { universityEmail: lowerId },
-          ],
-        },
-        { deletedAt: null },
-      ],
-    }).select("+passwordHash");
+    // 1. Check Staff first when identifier matches username or institutional email
+    const [staff, student] = await Promise.all([
+      Staff.findOne({ $or: [{ username: lowerId }, { email: lowerId }] }).select("+password"),
+      Student.findOne({
+        $and: [
+          {
+            $or: [
+              { rollNo: upperId },
+              { rollNumber: upperId },
+              { email: lowerId },
+              { universityEmail: lowerId },
+            ],
+          },
+          { deletedAt: null },
+        ],
+      }).select("+passwordHash"),
+    ]);
 
-    if (!student) {
-      // Equalise timing on unknown identifiers without revealing existence
+    if (!staff && !student) {
       await bcrypt.compare(validation.data.password, DUMMY_BCRYPT_HASH);
-      throw makeAuthError(
-        401,
-        "Roll number/email or password is incorrect.",
-        { code: "INVALID_CREDENTIALS" }
-      );
+      throw makeAuthError(401, "Invalid credentials. Check your identifier and password.", {
+        code: "INVALID_CREDENTIALS",
+      });
     }
 
+    // Prefer Staff if staff account exists (or if portalHint === "staff" and staff exists)
+    if (staff && (!student || portalHint !== "student" || (await staff.comparePassword(validation.data.password)))) {
+      if (staff.isLocked()) {
+        throw makeAuthError(
+          423,
+          "Account is temporarily locked due to too many failed attempts. Please try again after 15 minutes.",
+          { code: "LOCKED" }
+        );
+      }
+      if (!staff.isActive) {
+        throw makeAuthError(403, "Account has been deactivated. Contact an administrator.", {
+          code: "SUSPENDED",
+        });
+      }
+
+      const staffMatch = await staff.comparePassword(validation.data.password);
+      if (staffMatch) {
+        staff.failedLoginAttempts = 0;
+        staff.lockUntil = null;
+        staff.lastLoginAt = new Date();
+        await staff.save();
+
+        try {
+          await AuditLog.create({
+            actorId: staff._id,
+            actorRole: staff.role,
+            action: "STAFF_LOGIN_SUCCESS",
+            targetType: "Staff",
+            targetId: staff._id.toString(),
+            details: { username: staff.username, role: staff.role },
+            ipAddress: reqMeta.ip || "",
+            userAgent: reqMeta.userAgent || "",
+          });
+        } catch (_) {}
+
+        const token = staff.generateAuthToken("15m");
+        const refreshToken = jwt.sign(
+          {
+            id: staff._id,
+            role: staff.role,
+            username: staff.username,
+            type: "staff",
+            tokenVersion: staff.tokenVersion || 0,
+          },
+          env.JWT_SECRET,
+          { expiresIn: "7d" }
+        );
+
+        const portalMismatch = portalHint === "student";
+        return {
+          user: {
+            id: staff._id.toString(),
+            _id: staff._id,
+            name: staff.name,
+            username: staff.username,
+            email: staff.email,
+            role: staff.role,
+            department: staff.department,
+            mustChangePassword: Boolean(staff.mustChangePassword),
+            isActive: staff.isActive,
+          },
+          role: staff.role,
+          redirectTo: "/admin/dashboard",
+          portalMismatch,
+          token,
+          refreshToken,
+        };
+      }
+
+      // If no matching student exists, record staff failure and return 401
+      if (!student) {
+        staff.failedLoginAttempts = (staff.failedLoginAttempts || 0) + 1;
+        const lockedNow = staff.failedLoginAttempts >= 5;
+        if (lockedNow) staff.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+        await staff.save();
+        if (lockedNow) {
+          throw makeAuthError(
+            423,
+            "Account is locked for 15 minutes due to 5 consecutive failed attempts.",
+            { code: "LOCKED" }
+          );
+        }
+        throw makeAuthError(401, "Invalid credentials. Check your identifier and password.", {
+          code: "INVALID_CREDENTIALS",
+        });
+      }
+    }
+
+    // 2. Authenticate Student record
     if (student.status === "suspended" || student.status === "inactive" || student.isActive === false) {
       throw makeAuthError(
         403,
@@ -804,10 +1258,18 @@ export class AuthService {
       );
     }
 
+    if (student.status === "pending") {
+      throw makeAuthError(
+        403,
+        "Your account is pending department administrator approval.",
+        { code: "PENDING_APPROVAL" }
+      );
+    }
+
     if (!student.passwordHash) {
       throw makeAuthError(
         401,
-        "You're enrolled but haven't registered yet. Use Register to set your password.",
+        "No password is set on this account yet. Please register or sign in with GitHub.",
         { code: "NOT_REGISTERED" }
       );
     }
@@ -817,11 +1279,9 @@ export class AuthService {
         1,
         Math.ceil((student.lockUntil.getTime() - Date.now()) / 60000)
       );
-      throw makeAuthError(
-        423,
-        `Too many attempts. Try again in ${minutesLeft} min.`,
-        { code: "LOCKED" }
-      );
+      throw makeAuthError(423, `Too many attempts. Try again in ${minutesLeft} min.`, {
+        code: "LOCKED",
+      });
     }
 
     const isMatch = await student.comparePassword(validation.data.password);
@@ -842,19 +1302,22 @@ export class AuthService {
           action: nextAttempts >= 5 ? "STUDENT_ACCOUNT_LOCKOUT" : "STUDENT_LOGIN_FAILURE",
           targetType: "Student",
           targetId: student._id.toString(),
-          details: {
-            rollNo: student.rollNumber || student.rollNo,
-            locked: nextAttempts >= 5,
-          },
+          details: { rollNo: student.rollNumber || student.rollNo, locked: nextAttempts >= 5 },
           ipAddress: reqMeta.ip || "",
           userAgent: reqMeta.userAgent || "",
         });
       } catch (_) {}
 
+      throw makeAuthError(401, "Invalid credentials. Check your identifier and password.", {
+        code: "INVALID_CREDENTIALS",
+      });
+    }
+
+    if (!student.githubVerified && !student.githubId) {
       throw makeAuthError(
-        401,
-        "Roll number/email or password is incorrect.",
-        { code: "INVALID_CREDENTIALS" }
+        403,
+        "Your GitHub account is not verified yet. Sign in with GitHub to complete verification.",
+        { code: "GITHUB_UNVERIFIED" }
       );
     }
 
@@ -874,38 +1337,273 @@ export class AuthService {
         action: "STUDENT_LOGIN_SUCCESS",
         targetType: "Student",
         targetId: student._id.toString(),
-        details: {
-          rollNo: student.rollNumber || student.rollNo,
-        },
+        details: { rollNo: student.rollNumber || student.rollNo },
         ipAddress: reqMeta.ip || "",
         userAgent: reqMeta.userAgent || "",
       });
     } catch (_) {}
 
-    const token = student.generateAuthToken("7d");
+    const token = student.generateAuthToken("15m");
     const refreshToken = jwt.sign(
-      { id: student._id, type: "student", role: "student" },
+      { id: student._id, type: "student", role: "student", tokenVersion: student.tokenVersion || 0 },
       env.JWT_SECRET,
       { expiresIn: "7d" }
     );
 
+    const portalMismatch = portalHint === "staff" || portalHint === "admin";
     return {
+      user: {
+        id: student._id.toString(),
+        _id: student._id,
+        name: student.fullName || student.name,
+        rollNo: student.rollNumber || student.rollNo,
+        email: student.universityEmail || student.email,
+        username: student.githubUsername,
+        avatar: student.avatarUrl || student.avatar || "",
+        role: "student",
+        department: student.department,
+        batch: student.batch,
+        githubVerified: Boolean(student.githubVerified),
+        syncStatus: student.syncStatus,
+      },
       student: {
         id: student._id.toString(),
         name: student.fullName || student.name,
         rollNo: student.rollNumber || student.rollNo,
       },
+      role: "student",
+      redirectTo: "/student/home",
+      portalMismatch,
       token,
       refreshToken,
     };
   }
 
+  /**
+   * Refreshes short-lived access token from httpOnly refreshToken cookie
+   */
+  async refreshSession(refreshToken) {
+    if (!refreshToken) {
+      throw makeAuthError(401, "Refresh token missing.", { code: "NO_REFRESH_TOKEN" });
+    }
+    let decoded;
+    try {
+      decoded = jwt.verify(refreshToken, env.JWT_SECRET);
+    } catch {
+      throw makeAuthError(401, "Session expired. Please log in again.", { code: "SESSION_EXPIRED" });
+    }
+
+    const isStaff = decoded.type === "staff";
+    const user = isStaff
+      ? await Staff.findById(decoded.id)
+      : await Student.findById(decoded.id);
+
+    if (!user || (!isStaff && user.deletedAt) || !user.isActive) {
+      throw makeAuthError(401, "Account no longer active.", { code: "INVALID_SESSION" });
+    }
+    if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion || 0)) {
+      throw makeAuthError(401, "Session signed out. Please log in again.", { code: "SESSION_REVOKED" });
+    }
+
+    const accessToken = user.generateAuthToken("15m");
+    return { accessToken, role: user.role };
+  }
+
+  /**
+   * Generates a password reset token for Student or Staff without leaking existence
+   */
+  async forgotPassword(identifier, reqMeta = {}) {
+    const clean = String(identifier || "").trim();
+    if (!clean) {
+      throw makeAuthError(422, "Please provide your email, roll number, or username.", {
+        fieldErrors: { identifier: ["Email, roll number, or username is required"] },
+      });
+    }
+
+    const lower = clean.toLowerCase();
+    const upper = clean.toUpperCase();
+
+    const [staff, student] = await Promise.all([
+      Staff.findOne({ $or: [{ username: lower }, { email: lower }] }),
+      Student.findOne({
+        $and: [
+          {
+            $or: [
+              { rollNo: upper },
+              { rollNumber: upper },
+              { email: lower },
+              { universityEmail: lower },
+            ],
+          },
+          { deletedAt: null },
+        ],
+      }),
+    ]);
+
+    const target = staff || student;
+    if (target) {
+      const rawToken = crypto.randomBytes(32).toString("hex");
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      target.resetPasswordTokenHash = tokenHash;
+      target.resetPasswordExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
+      await target.save();
+
+      const resetUrl = `${env.CLIENT_URL.replace(/\/+$/, "")}/reset-password?token=${rawToken}`;
+      logger.info(`[PASSWORD RESET] Issued 30m reset token for ${target.email || target.universityEmail || target.username}`);
+
+      // Note: When SMTP transport is configured, dispatch email here. In dev/preview, never leak via HTTP in production.
+      try {
+        await AuditLog.create({
+          actorId: target._id,
+          actorRole: target.role || "student",
+          action: "PASSWORD_RESET_REQUESTED",
+          targetType: staff ? "Staff" : "Student",
+          targetId: target._id.toString(),
+          ipAddress: reqMeta.ip || "",
+          userAgent: reqMeta.userAgent || "",
+        });
+      } catch (_) {}
+
+      return {
+        message: "If an account matches that identifier, password reset instructions have been issued.",
+        ...(env.isDevelopment ? { devResetUrl: resetUrl } : {}),
+      };
+    }
+
+    return {
+      message: "If an account matches that identifier, password reset instructions have been issued.",
+    };
+  }
+
+  /**
+   * Resets password using 30-min reset token and revokes all existing sessions
+   */
+  async resetPassword(payload, reqMeta = {}) {
+    const ResetSchema = z
+      .object({
+        token: z.string().trim().min(10, "Invalid or missing reset token"),
+        password: z
+          .string()
+          .min(8, "Password must be at least 8 characters long")
+          .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+          .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+          .regex(/[0-9]/, "Password must contain at least one number"),
+        confirmPassword: z.string().min(1, "Please confirm your password"),
+      })
+      .refine((d) => d.password === d.confirmPassword, {
+        path: ["confirmPassword"],
+        message: "Passwords do not match",
+      });
+
+    const parsed = ResetSchema.safeParse({
+      token: payload?.token || "",
+      password: payload?.password || "",
+      confirmPassword: payload?.confirmPassword || "",
+    });
+    if (!parsed.success) {
+      throw makeAuthError(422, "Please fix the validation errors below.", {
+        fieldErrors: formatZodFieldErrors(parsed.error),
+      });
+    }
+
+    const tokenHash = crypto.createHash("sha256").update(parsed.data.token).digest("hex");
+    const now = new Date();
+
+    const staff = await Staff.findOne({
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpiresAt: { $gt: now },
+    }).select("+password +resetPasswordTokenHash +resetPasswordExpiresAt");
+
+    if (staff) {
+      if (parsed.data.password.length < 12) {
+        throw makeAuthError(422, "Staff passwords must be at least 12 characters long.", {
+          fieldErrors: { password: ["Staff passwords require at least 12 characters."] },
+        });
+      }
+      staff.password = await bcrypt.hash(parsed.data.password, 12);
+      staff.mustChangePassword = false;
+      staff.resetPasswordTokenHash = null;
+      staff.resetPasswordExpiresAt = null;
+      staff.failedLoginAttempts = 0;
+      staff.lockUntil = null;
+      staff.tokenVersion = (staff.tokenVersion || 0) + 1;
+      await staff.save();
+      return { message: "Password has been reset. You can now sign in." };
+    }
+
+    const student = await Student.findOne({
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpiresAt: { $gt: now },
+      deletedAt: null,
+    }).select("+passwordHash +resetPasswordTokenHash +resetPasswordExpiresAt");
+
+    if (!student) {
+      throw makeAuthError(400, "Reset link is invalid or has expired.", {
+        code: "INVALID_RESET_TOKEN",
+      });
+    }
+
+    student.passwordHash = await bcrypt.hash(parsed.data.password, 12);
+    student.resetPasswordTokenHash = null;
+    student.resetPasswordExpiresAt = null;
+    student.failedAttempts = 0;
+    student.lockUntil = null;
+    student.tokenVersion = (student.tokenVersion || 0) + 1;
+    await student.save();
+
+    try {
+      await AuditLog.create({
+        actorId: student._id,
+        actorRole: "student",
+        action: "PASSWORD_RESET_COMPLETED",
+        targetType: "Student",
+        targetId: student._id.toString(),
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    return { message: "Password has been reset. You can now sign in." };
+  }
+
+  /**
+   * Invalidates all active access and refresh tokens across every device
+   */
+  async logoutEverywhere(user, reqMeta = {}) {
+    if (!user) throw new ApiError(401, "Authentication required.");
+    const isStaff = user.constructor?.modelName === "Staff" || ["admin", "faculty", "coordinator"].includes(user.role);
+    const model = isStaff ? Staff : Student;
+    await model.findByIdAndUpdate(user._id, { $inc: { tokenVersion: 1 } });
+
+    try {
+      await AuditLog.create({
+        actorId: user._id,
+        actorRole: user.role || "student",
+        action: "LOGOUT_EVERYWHERE",
+        targetType: isStaff ? "Staff" : "Student",
+        targetId: user._id.toString(),
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    return { message: "Signed out of all active devices." };
+  }
+
+  async registerStudentAccount(payload, reqMeta = {}) {
+    return this.registerSelfServiceStudent(payload, payload?._githubRegToken || null, reqMeta);
+  }
+
+  async loginStudent(payload, reqMeta = {}) {
+    return this.loginUnified({ ...payload, portalHint: payload?.portalHint || "student" }, reqMeta);
+  }
+
   async register(data, reqMeta = {}) {
-    return this.registerStudentAccount(data, reqMeta);
+    return this.registerSelfServiceStudent(data, data?._githubRegToken || null, reqMeta);
   }
 
   async login(emailOrUsername, password, reqMeta = {}) {
-    return this.loginStudent({ identifier: emailOrUsername, password }, reqMeta);
+    return this.loginUnified({ identifier: emailOrUsername, password }, reqMeta);
   }
 
   async getCurrentUser(user) {

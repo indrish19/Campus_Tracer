@@ -32,7 +32,12 @@ export const authMiddleware = asyncHandler(async (req, res, next) => {
           }
         }
 
-        if (user && user.isActive) {
+        if (
+          user &&
+          user.isActive &&
+          (decodedRefresh.tokenVersion ?? 0) === (user.tokenVersion || 0) &&
+          (isStaff || !user.deletedAt)
+        ) {
           const newToken = user.generateAuthToken("15m");
           res.cookie("token", newToken, {
             httpOnly: true,
@@ -67,11 +72,15 @@ export const authMiddleware = asyncHandler(async (req, res, next) => {
       }
     }
 
-    if (!user) {
+    if (!user || (!isStaff && user.deletedAt)) {
       throw new ApiError(401, "User belonging to this token no longer exists.");
     }
 
-    if (!user.isActive) {
+    if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion || 0)) {
+      throw new ApiError(401, "Session has been signed out. Please log in again.");
+    }
+
+    if (!user.isActive || (!isStaff && (user.status === "suspended" || user.status === "inactive"))) {
       throw new ApiError(403, "User account has been deactivated.");
     }
 
@@ -99,7 +108,12 @@ export const authMiddleware = asyncHandler(async (req, res, next) => {
             }
           }
 
-          if (user && user.isActive) {
+          if (
+            user &&
+            user.isActive &&
+            (decodedRefresh.tokenVersion ?? 0) === (user.tokenVersion || 0) &&
+            (isStaff || !user.deletedAt)
+          ) {
             const newToken = user.generateAuthToken("15m");
             res.cookie("token", newToken, {
               httpOnly: true,
