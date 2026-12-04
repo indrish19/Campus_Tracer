@@ -47,12 +47,27 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
   const [errorCode, setErrorCode] = useState('')
   const [error, setError] = useState(() => {
     const err = params.get('error')
-    if (err === 'github_oauth_unconfigured') {
+    if (err === 'OAUTH_UNCONFIGURED' || err === 'github_oauth_unconfigured') {
       return 'GitHub OAuth is not configured yet (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing or placeholder).'
     }
-    if (err === 'oauth_denied') return 'GitHub authorization was cancelled. Try again when ready.'
-    if (err === 'oauth_failed') return 'GitHub sign-in failed. Please verify the OAuth callback URL and try again.'
-    if (err === 'suspended') return 'Your student account is suspended. Contact your administrator.'
+    if (err === 'ACCESS_DENIED' || err === 'oauth_denied') {
+      return 'You denied access on GitHub. Click Continue with GitHub to try again.'
+    }
+    if (err === 'STATE_INVALID_OR_REPLAYED') {
+      return 'OAuth login session expired or already used. Please try again.'
+    }
+    if (err === 'GITHUB_RATE_LIMITED' || err === 'GITHUB_UNREACHABLE') {
+      return 'GitHub is unreachable or rate limited. Try again.'
+    }
+    if (err === 'REDIRECT_URI_MISMATCH') {
+      return 'GitHub OAuth callback URL mismatch. Contact administrator.'
+    }
+    if (err === 'OAUTH_FAILED' || err === 'oauth_failed') {
+      return 'GitHub sign-in failed. Please verify the OAuth callback URL and try again.'
+    }
+    if (err === 'SUSPENDED' || err === 'suspended') {
+      return 'Your student account is suspended. Contact your administrator.'
+    }
     return ''
   })
   const sessionExpired = params.get('expired') === '1'
@@ -542,7 +557,7 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
                     if (isMock) {
                       finishLogin(() => api.startGithubLogin())
                     } else {
-                      window.location.href = `${API_URL}/auth/github?mode=login`
+                      window.location.href = `${API_URL}/auth/github/start?intent=login&delivery=redirect`
                     }
                   }}
                   className="w-full py-3"

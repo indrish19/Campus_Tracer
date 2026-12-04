@@ -7,9 +7,9 @@ const IV_LENGTH = 16; // 16 bytes for AES-GCM IV
 
 // Derive a guaranteed 32-byte key buffer from TOKEN_ENCRYPTION_KEY
 const getKeyBuffer = () => {
-  const rawKey = env.TOKEN_ENCRYPTION_KEY;
+  const rawKey = env.TOKEN_ENC_KEY || env.TOKEN_ENCRYPTION_KEY;
   if (!rawKey) {
-    throw new ApiError(500, "TOKEN_ENCRYPTION_KEY is missing from environment.");
+    throw new ApiError(500, "TOKEN_ENC_KEY / TOKEN_ENCRYPTION_KEY is missing from environment.");
   }
 
   // If 64 hex characters, convert directly

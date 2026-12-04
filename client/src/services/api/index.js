@@ -170,8 +170,14 @@ export const api = {
         }),
   getGithubRegisterStatus: () =>
     adapter.getGithubRegisterStatus ? adapter.getGithubRegisterStatus() : Promise.resolve({ verified: false, github: null }),
+  checkGithubHandle: (username) =>
+    adapter.checkGithubHandle
+      ? adapter.checkGithubHandle(username)
+      : Promise.resolve({ exists: false, alreadyLinked: false }),
   clearGithubRegisterSession: () =>
     adapter.clearGithubRegisterSession ? adapter.clearGithubRegisterSession() : Promise.resolve({ ok: true }),
+  disconnectGithub: () =>
+    adapter.disconnectGithub ? adapter.disconnectGithub() : Promise.resolve({ ok: true }),
   forgotPassword: (identifier) =>
     adapter.forgotPassword ? adapter.forgotPassword(identifier) : Promise.resolve({ message: 'Reset instructions sent.' }),
   resetPassword: (payload) =>

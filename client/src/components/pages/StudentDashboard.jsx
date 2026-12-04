@@ -80,7 +80,12 @@ export default function StudentDashboard({ session, notify }) {
   const [chartView, setChartView] = useState('2d') // '2d' | '3d'
   const [range, setRange] = useState('6m')
 
-  const isSyncActive = syncing || syncStatus.data?.status === 'syncing'
+  const rawSyncState = syncing
+    ? 'syncing'
+    : (dashboard.data?.syncStatus || syncStatus.data?.status || 'synced')
+  const isSyncQueued = rawSyncState === 'pending' || rawSyncState === 'queued'
+  const isSyncFailed = rawSyncState === 'failed'
+  const isSyncActive = syncing || rawSyncState === 'syncing' || isSyncQueued
 
   const handleSync = async () => {
     setSyncing(true)
@@ -195,10 +200,26 @@ export default function StudentDashboard({ session, notify }) {
         description={`${department} · Batch ${batch}${rollNumber ? ` · ${rollNumber}` : ''}${githubUsername ? ` · @${githubUsername}` : ''} · Monitored developer overview and activity telemetry.`}
         action={
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap sm:flex-nowrap">
-            {/* Synced with GitHub chip: 40px height, 8px radius */}
+            {/* Sync status chip: queued / syncing / done / failed */}
             <span className="inline-flex items-center gap-2 px-3 h-10 rounded-[8px] bg-surface-2 border border-border text-xs font-semibold text-text whitespace-nowrap">
-              <span className={`w-2 h-2 rounded-full ${isSyncActive ? 'bg-[#fbbf24]' : 'bg-[#34d399]'} animate-pulse`} />
-              <span>{isSyncActive ? 'Syncing...' : 'Synced with GitHub'}</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isSyncFailed
+                    ? 'bg-rose-500'
+                    : isSyncActive
+                    ? 'bg-[#fbbf24] animate-pulse'
+                    : 'bg-[#34d399]'
+                }`}
+              />
+              <span>
+                {isSyncFailed
+                  ? 'Sync Failed'
+                  : isSyncQueued
+                  ? 'Sync Queued'
+                  : isSyncActive
+                  ? 'Syncing...'
+                  : 'Sync Done'}
+              </span>
             </span>
 
             {/* Range dropdown: 40px height, 8px radius */}
@@ -229,13 +250,24 @@ export default function StudentDashboard({ session, notify }) {
         }
       />
 
-      {/* Syncing Alert Banner */}
-      {isSyncActive && (
+      {/* Syncing / Failed Alert Banner */}
+      {isSyncFailed ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-text text-xs font-sans">
+          <span>Your last GitHub telemetry sync hit an error. Retry to refresh repositories and commits.</span>
+          <Button variant="secondary" size="sm" icon={RefreshCw} onClick={handleSync}>
+            Retry Sync
+          </Button>
+        </div>
+      ) : isSyncActive ? (
         <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#c8102e]/20 border border-[#ff4d6a]/40 text-text text-xs font-sans animate-pulse">
           <RefreshCw className="w-4 h-4 text-[#ff4d6a] animate-spin shrink-0" />
-          <span>Syncing your latest GitHub repositories and commit telemetry...</span>
+          <span>
+            {isSyncQueued
+              ? 'Initial GitHub sync is queued and starting shortly...'
+              : 'Syncing your latest GitHub repositories and commit telemetry...'}
+          </span>
         </div>
-      )}
+      ) : null}
 
       {/* First-Time Student 3-Step Onboarding Tour */}
       {showOnboarding && (

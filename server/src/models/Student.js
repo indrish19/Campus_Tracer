@@ -93,6 +93,10 @@ const studentSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    githubCreatedAt: {
+      type: Date,
+      default: null,
+    },
     githubFollowers: {
       type: Number,
       default: 0,

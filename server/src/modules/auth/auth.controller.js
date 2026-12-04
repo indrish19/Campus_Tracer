@@ -1,4 +1,5 @@
-import { authService } from "./auth.service.js";
+import crypto from "crypto";
+import { authService, decodeOAuthStateHint } from "./auth.service.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { env } from "../../config/env.js";
@@ -19,15 +20,96 @@ function resolveClientOrigin(req) {
     const proto = req.get("x-forwarded-proto") || req.protocol || "https";
     return `${proto}://${req.get("host")}`;
   }
-  return env.CLIENT_URL.replace(/\/+$/, "");
+  return (env.FRONTEND_ORIGIN || env.CLIENT_URL).replace(/\/+$/, "");
+}
+
+function resolveCookieOptions(req, maxAge) {
+  const reqHost = String(req.get("host") || "").toLowerCase();
+  let frontHost = "";
+  try {
+    frontHost = new URL(env.FRONTEND_ORIGIN || env.CLIENT_URL).host.toLowerCase();
+  } catch {}
+  const isCrossDomain = Boolean(env.isProduction && frontHost && reqHost && frontHost !== reqHost);
+  return {
+    httpOnly: true,
+    secure: env.isProduction || isCrossDomain,
+    sameSite: isCrossDomain ? "none" : "lax",
+    maxAge,
+  };
+}
+
+function safeJsonForInlineScript(obj) {
+  return JSON.stringify(obj)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+}
+
+function sendOAuthPopupHtml(res, { payload, frontendOrigin, fallbackRedirectUrl, title, message, isError = false }) {
+  const nonce = crypto.randomBytes(16).toString("base64");
+  const safePayload = safeJsonForInlineScript(payload);
+  const safeOrigin = safeJsonForInlineScript(frontendOrigin);
+  const safeFallback = safeJsonForInlineScript(fallbackRedirectUrl);
+  const safeHref = String(fallbackRedirectUrl || "/register").replace(/"/g, "&quot;");
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Cross-Origin-Opener-Policy", "unsafe-none");
+  res.setHeader(
+    "Content-Security-Policy",
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'`
+  );
+
+  return res.status(200).send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${String(title || "GitHub Verification")}</title>
+  <style nonce="${nonce}">
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#09090b; color:#f4f4f5; font-family:system-ui,-apple-system,sans-serif; padding:24px; }
+    .card { max-width:420px; width:100%; border:1px solid ${isError ? "rgba(244,63,94,0.4)" : "rgba(52,211,153,0.4)"}; border-radius:14px; background:#141418; padding:24px; text-align:center; }
+    h1 { font-size:18px; margin:0 0 8px; }
+    p { font-size:14px; color:#a1a1aa; margin:0 0 18px; line-height:1.5; }
+    a { display:inline-block; padding:10px 18px; border-radius:8px; background:#c8102e; color:#fff; text-decoration:none; font-weight:600; font-size:13px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${String(title || "GitHub Verification")}</h1>
+    <p>${String(message || "Completing verification...")}</p>
+    <a href="${safeHref}">Return to Campus</a>
+  </div>
+  <script nonce="${nonce}">
+    (function () {
+      var data = ${safePayload};
+      var targetOrigin = ${safeOrigin};
+      var fallbackUrl = ${safeFallback};
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(data, targetOrigin);
+          window.close();
+          setTimeout(function () {
+            if (!window.closed) window.close();
+          }, 250);
+          return;
+        }
+      } catch (_) {}
+      window.location.replace(fallbackUrl);
+    })();
+  </script>
+</body>
+</html>`);
 }
 
 /**
- * Initiates the GitHub user-to-server OAuth flow with signed state and PKCE
- * GET /api/auth/github?mode=login|register
+ * Initiates the GitHub user-to-server OAuth flow with single-use state and PKCE
+ * GET /api/auth/github/start?intent=register|login&username=xyz&delivery=popup|redirect
  */
-export const githubAuth = asyncHandler(async (req, res) => {
-  const mode = req.query.mode === "register" ? "register" : "login";
+export const githubStart = asyncHandler(async (req, res) => {
+  const intent = req.query.intent === "register" || req.query.mode === "register" ? "register" : "login";
+  const delivery = req.query.delivery === "redirect" ? "redirect" : "popup";
+  const typedUsername = String(req.query.username || "");
   const clientBase = resolveClientOrigin(req);
 
   if (
@@ -36,66 +118,96 @@ export const githubAuth = asyncHandler(async (req, res) => {
     env.GITHUB_CLIENT_ID.startsWith("placeholder_") ||
     env.GITHUB_CLIENT_SECRET.startsWith("placeholder_")
   ) {
-    return res.redirect(
-      mode === "register"
-        ? `${clientBase}/register?step=2&oauthError=github_oauth_unconfigured`
-        : `${clientBase}/login?error=github_oauth_unconfigured`
-    );
+    const fallbackUrl =
+      intent === "register"
+        ? `${clientBase}/register?step=github&oauthError=github_oauth_unconfigured`
+        : `${clientBase}/login?error=github_oauth_unconfigured`;
+
+    if (delivery === "popup") {
+      return sendOAuthPopupHtml(res, {
+        payload: {
+          type: "GITHUB_OAUTH_ERROR",
+          code: "OAUTH_UNCONFIGURED",
+          message:
+            "GitHub OAuth App credentials are not configured yet on this server. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET and try again.",
+        },
+        frontendOrigin: clientBase,
+        fallbackRedirectUrl: fallbackUrl,
+        title: "GitHub OAuth Not Configured",
+        message: "GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET are not configured yet.",
+        isError: true,
+      });
+    }
+    return res.redirect(fallbackUrl);
   }
 
-  const { url, state, codeVerifier } = authService.getGithubAuthorizeUrl({
-    mode,
+  const { url, state, codeVerifier } = await authService.getGithubAuthorizeUrl({
+    intent,
+    mode: intent,
+    username: typedUsername,
+    delivery,
     callbackOrigin: resolveRequestOrigin(req),
+    clientOrigin: clientBase,
   });
 
-  // Store state and PKCE code_verifier in short-lived httpOnly cookies
-  res.cookie("github_oauth_state", state, {
-    httpOnly: true,
-    secure: env.isProduction,
-    sameSite: "lax",
-    maxAge: 10 * 60 * 1000, // 10 minutes
-  });
-
-  res.cookie("github_code_verifier", codeVerifier, {
-    httpOnly: true,
-    secure: env.isProduction,
-    sameSite: "lax",
-    maxAge: 10 * 60 * 1000,
-  });
+  // Store state and PKCE code_verifier in short-lived httpOnly cookies as defense in depth
+  const cookieOpts = resolveCookieOptions(req, 10 * 60 * 1000);
+  res.cookie("github_oauth_state", state, cookieOpts);
+  res.cookie("github_code_verifier", codeVerifier, cookieOpts);
 
   return res.redirect(url);
 });
+
+// Keep backwards-compatible export name
+export const githubAuth = githubStart;
 
 /**
  * Handles the redirect callback from GitHub OAuth for registration verification or login
  * GET /api/auth/github/callback
  */
 export const githubCallback = asyncHandler(async (req, res) => {
-  const { code, state, error: oauthError } = req.query;
+  const { code, state, error: oauthError, error_description: oauthErrorDesc } = req.query;
   const cookieState = req.cookies?.github_oauth_state;
   const cookieVerifier = req.cookies?.github_code_verifier;
-  const clientBase = resolveClientOrigin(req);
-
-  // Detect whether OAuth started from registration flow so errors stay on Step 2
-  let isRegisterMode = false;
-  try {
-    const rawState = String(state || cookieState || "");
-    const payloadB64 = rawState.split(".")[0];
-    if (payloadB64) {
-      const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
-      isRegisterMode = parsed?.m === "register";
-    }
-  } catch (_) {}
+  const fallbackClientBase = resolveClientOrigin(req);
+  const stateHint = decodeOAuthStateHint(state || cookieState);
+  const isRegisterIntent = stateHint.intent === "register";
+  const deliveryHint = stateHint.delivery;
 
   // Clear CSRF state and verifier cookies
   res.clearCookie("github_oauth_state");
   res.clearCookie("github_code_verifier");
 
+  const deliverError = (errCode, errMessage, deliveryMode = deliveryHint, targetClient = fallbackClientBase) => {
+    const queryCode = encodeURIComponent(errCode || "OAUTH_FAILED");
+    const redirectTarget = isRegisterIntent
+      ? `${targetClient}/register?step=github&oauthError=${queryCode}`
+      : `${targetClient}/login?error=${queryCode}`;
+
+    if (deliveryMode === "popup") {
+      return sendOAuthPopupHtml(res, {
+        payload: {
+          type: "GITHUB_OAUTH_ERROR",
+          code: errCode,
+          message: errMessage,
+        },
+        frontendOrigin: targetClient,
+        fallbackRedirectUrl: redirectTarget,
+        title: "GitHub Verification Failed",
+        message: errMessage,
+        isError: true,
+      });
+    }
+    return res.redirect(redirectTarget);
+  };
+
   if (oauthError || !code) {
-    return res.redirect(
-      isRegisterMode
-        ? `${clientBase}/register?step=2&oauthError=oauth_denied`
-        : `${clientBase}/login?error=oauth_denied`
+    const denied = String(oauthError || "") === "access_denied";
+    return deliverError(
+      denied ? "ACCESS_DENIED" : "OAUTH_FAILED",
+      denied
+        ? "You denied access on GitHub."
+        : String(oauthErrorDesc || "GitHub authorization was cancelled or incomplete.")
     );
   }
 
@@ -110,48 +222,85 @@ export const githubCallback = asyncHandler(async (req, res) => {
       reqMeta
     );
   } catch (err) {
-    return res.redirect(
-      isRegisterMode
-        ? `${clientBase}/register?step=2&oauthError=oauth_failed`
-        : `${clientBase}/login?error=oauth_failed`
+    return deliverError(
+      err?.code || "OAUTH_FAILED",
+      err?.message || "GitHub verification failed. Please try again."
     );
   }
 
+  const targetClient = (result.clientOrigin || fallbackClientBase).replace(/\/+$/, "");
+  const deliveryMode = result.delivery || deliveryHint;
+
   if (result.redirectError) {
-    return res.redirect(`${clientBase}/login?error=${result.redirectError}`);
+    return deliverError(
+      result.redirectError.toUpperCase(),
+      result.redirectError === "suspended"
+        ? "Your student account is suspended. Contact your administrator."
+        : "GitHub sign-in failed. Please try again.",
+      deliveryMode,
+      targetClient
+    );
   }
 
-  if (result.githubRegToken) {
-    res.cookie("github_reg_session", result.githubRegToken, {
-      httpOnly: true,
-      secure: env.isProduction,
-      sameSite: "lax",
-      maxAge: 30 * 60 * 1000, // 30 minutes
-    });
+  if (result.githubVerificationToken || result.githubRegToken) {
+    const token = result.githubVerificationToken || result.githubRegToken;
+    res.cookie("github_reg_session", token, resolveCookieOptions(req, 15 * 60 * 1000));
+
+    const fallbackUrl = `${targetClient}/register?step=github&verified=1`;
+    if (deliveryMode === "popup") {
+      return sendOAuthPopupHtml(res, {
+        payload: {
+          type: "GITHUB_VERIFIED",
+          token,
+          profile: result.profile,
+          intent: result.mode === "register_prefill" ? "login_unlinked" : "register",
+          redirectTo: "/register?step=github&verified=1",
+        },
+        frontendOrigin: targetClient,
+        fallbackRedirectUrl: fallbackUrl,
+        title: "GitHub Account Verified",
+        message: "Verification complete. Returning to campus registration...",
+      });
+    }
+    return res.redirect(fallbackUrl);
   }
 
   if (result.redirectUrl && !result.token) {
-    return res.redirect(`${clientBase}${result.redirectUrl}`);
+    const targetUrl = `${targetClient}${result.redirectUrl}`;
+    if (deliveryMode === "popup") {
+      return sendOAuthPopupHtml(res, {
+        payload: {
+          type: "GITHUB_LOGIN_SUCCESS",
+          redirectTo: result.redirectUrl,
+        },
+        frontendOrigin: targetClient,
+        fallbackRedirectUrl: targetUrl,
+        title: "Account Update",
+        message: "Returning to campus...",
+      });
+    }
+    return res.redirect(targetUrl);
   }
 
-  // Issue 15-minute access token cookie
-  res.cookie("token", result.token, {
-    httpOnly: true,
-    secure: env.isProduction,
-    sameSite: "lax",
-    maxAge: FIFTEEN_MINUTES_MS,
-  });
+  // Issue 15-minute access token cookie & 7-day refresh session cookie for linked login
+  res.cookie("token", result.token, resolveCookieOptions(req, FIFTEEN_MINUTES_MS));
+  res.cookie("refreshToken", result.refreshToken, resolveCookieOptions(req, SEVEN_DAYS_MS));
 
-  // Issue 7-day refresh session cookie
-  res.cookie("refreshToken", result.refreshToken, {
-    httpOnly: true,
-    secure: env.isProduction,
-    sameSite: "lax",
-    maxAge: SEVEN_DAYS_MS,
-  });
-
-  // Redirect to student home dashboard
-  return res.redirect(`${clientBase}${result.redirectUrl || "/student/home"}`);
+  const loginRedirect = `${targetClient}${result.redirectUrl || "/student/home"}`;
+  if (deliveryMode === "popup") {
+    return sendOAuthPopupHtml(res, {
+      payload: {
+        type: "GITHUB_LOGIN_SUCCESS",
+        role: "student",
+        redirectTo: result.redirectUrl || "/student/home",
+      },
+      frontendOrigin: targetClient,
+      fallbackRedirectUrl: loginRedirect,
+      title: "Signed in with GitHub",
+      message: "Redirecting to your student workspace...",
+    });
+  }
+  return res.redirect(loginRedirect);
 });
 
 /**
@@ -248,7 +397,10 @@ export const clearGithubRegisterSession = asyncHandler(async (req, res) => {
 export const registerStudent = asyncHandler(async (req, res) => {
   const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
   try {
-    const githubRegToken = req.cookies?.github_reg_session || null;
+    const githubRegToken =
+      req.body?.githubVerificationToken ||
+      req.cookies?.github_reg_session ||
+      null;
     const result = await authService.registerSelfServiceStudent(req.body, githubRegToken, reqMeta);
     res.clearCookie("github_reg_session");
 

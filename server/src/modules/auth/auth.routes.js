@@ -9,7 +9,8 @@ const router = Router();
 router.get("/config", authController.getPublicConfig);
 
 // 1. GitHub OAuth initiation & callback (for login and self-registration verification)
-router.get("/github", authRateLimiter, authController.githubAuth);
+router.get("/github/start", authRateLimiter, authController.githubStart);
+router.get("/github", authRateLimiter, authController.githubStart);
 router.get("/github/callback", authRateLimiter, authController.githubCallback);
 router.get("/register/github-status", authController.getGithubRegisterStatus);
 router.delete("/register/github-session", authController.clearGithubRegisterSession);

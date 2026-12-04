@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
@@ -9,16 +9,14 @@ import {
   Compass,
   Eye,
   EyeOff,
-  FolderGit2,
   Loader2,
   ShieldCheck,
   Sparkles,
-  Users,
 } from 'lucide-react'
 import CosmicBackground from '../shared/CosmicBackground'
 import Button from '../shared/Button'
 import GlassCard from '../shared/GlassCard'
-import { GithubIcon } from '../layout/SocialIcons'
+import GitHubProfileIntegration from '../shared/GitHubProfileIntegration'
 import { api } from '../../services/api'
 
 const API_URL = (
@@ -57,23 +55,33 @@ export default function RegisterPage({ session, setSession }) {
   })
 
   const [step, setStep] = useState(() => {
-    const requestedStep = parseInt(params.get('step') || '1', 10)
+    const rawStep = params.get('step')
+    if (rawStep === 'github') return 2
+    const requestedStep = parseInt(rawStep || '1', 10)
     return [1, 2, 3].includes(requestedStep) ? requestedStep : 1
+  })
+
+  const [typedGithubUsername, setTypedGithubUsername] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(DRAFT_STORAGE_KEY)
+      if (saved) return JSON.parse(saved).typedGithubUsername || ''
+    } catch (_) {}
+    return ''
   })
 
   const [form, setForm] = useState(() => {
     try {
       const saved = sessionStorage.getItem(DRAFT_STORAGE_KEY)
       if (saved) {
+        const parsed = JSON.parse(saved)
         return {
-          fullName: '',
-          rollNo: '',
-          email: '',
-          department: 'CSE',
-          batch: '2024-2028',
+          fullName: parsed.fullName || '',
+          rollNo: parsed.rollNo || '',
+          email: parsed.email || '',
+          department: parsed.department || 'CSE',
+          batch: parsed.batch || '2024-2028',
           password: '',
           confirmPassword: '',
-          ...JSON.parse(saved),
         }
       }
     } catch (_) {}
@@ -93,20 +101,33 @@ export default function RegisterPage({ session, setSession }) {
   const [consentAccepted, setConsentAccepted] = useState(false)
 
   const [githubProfile, setGithubProfile] = useState(null)
+  const [githubToken, setGithubToken] = useState('')
   const [githubChecking, setGithubChecking] = useState(false)
   const [githubError, setGithubError] = useState(() => {
     const oauthErr = params.get('oauthError')
-    if (oauthErr === 'github_already_linked') {
-      return 'This GitHub account is already linked to another registered student. Use a different GitHub account or sign in instead.'
+    if (oauthErr === 'ALREADY_LINKED' || oauthErr === 'github_already_linked') {
+      return 'This GitHub account is already linked to another student.'
     }
-    if (oauthErr === 'github_oauth_unconfigured') {
-      return 'GitHub OAuth App credentials are not configured yet on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET are still placeholders). Add your GitHub OAuth App Client ID and Secret in Vercel Environment Variables (and server/.env locally) and redeploy.'
+    if (oauthErr === 'USERNAME_MISMATCH') {
+      return 'The GitHub account you signed in with does not match the username you entered.'
     }
-    if (oauthErr === 'oauth_denied') {
-      return 'GitHub authorization was cancelled. Click Connect GitHub Account to try again.'
+    if (oauthErr === 'ACCESS_DENIED' || oauthErr === 'oauth_denied') {
+      return 'You denied access on GitHub.'
     }
-    if (oauthErr === 'oauth_failed') {
-      return 'GitHub verification failed (check that your GitHub OAuth App Authorization callback URL matches this domain + /api/auth/github/callback).'
+    if (oauthErr === 'GITHUB_RATE_LIMITED' || oauthErr === 'GITHUB_UNREACHABLE') {
+      return 'GitHub is unreachable or rate limited. Try again.'
+    }
+    if (oauthErr === 'STATE_INVALID_OR_REPLAYED') {
+      return 'OAuth verification session expired or already used. Please verify again.'
+    }
+    if (oauthErr === 'REDIRECT_URI_MISMATCH') {
+      return 'GitHub OAuth callback URL mismatch. Contact your administrator.'
+    }
+    if (oauthErr === 'OAUTH_UNCONFIGURED' || oauthErr === 'github_oauth_unconfigured') {
+      return 'GitHub OAuth App credentials are not configured yet on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET).'
+    }
+    if (oauthErr === 'oauth_failed' || oauthErr === 'OAUTH_FAILED') {
+      return 'GitHub verification failed. Please retry.'
     }
     return ''
   })
@@ -140,12 +161,13 @@ export default function RegisterPage({ session, setSession }) {
       .then((res) => {
         if (!active) return
         if (res?.alreadyLinked) {
-          setGithubError(
-            'This GitHub account is already linked to another student. Please connect a different GitHub account.'
-          )
+          setGithubError('This GitHub account is already linked to another student.')
           setGithubProfile(null)
+          setGithubToken('')
         } else if (res?.verified && res?.github) {
           setGithubProfile(res.github)
+          setGithubToken(res.token || '')
+          setTypedGithubUsername(res.github.login || res.github.username || '')
           setGithubError('')
         }
       })
@@ -159,12 +181,22 @@ export default function RegisterPage({ session, setSession }) {
     }
   }, [])
 
-  // Persist Step 1 non-empty fields cleanly across OAuth redirect (excluding passwords after refresh? Keep draft in sessionStorage temporarily during wizard)
+  // Persist non-sensitive draft fields cleanly (never password / confirmPassword)
   useEffect(() => {
     try {
-      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(form))
+      sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          fullName: form.fullName,
+          rollNo: form.rollNo,
+          email: form.email,
+          department: form.department,
+          batch: form.batch,
+          typedGithubUsername,
+        })
+      )
     } catch (_) {}
-  }, [form])
+  }, [form.fullName, form.rollNo, form.email, form.department, form.batch, typedGithubUsername])
 
   const strength = useMemo(() => passwordStrength(form.password), [form.password])
 
@@ -209,23 +241,30 @@ export default function RegisterPage({ session, setSession }) {
     }
   }
 
-  const handleConnectGithub = () => {
+  const saveNonPasswordDraft = (handleOverride) => {
     try {
-      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(form))
+      sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          fullName: form.fullName,
+          rollNo: form.rollNo,
+          email: form.email,
+          department: form.department,
+          batch: form.batch,
+          typedGithubUsername:
+            typeof handleOverride === 'string' ? handleOverride : typedGithubUsername,
+        })
+      )
     } catch (_) {}
-    window.location.href = `${API_URL}/auth/github?mode=register`
   }
 
   const handleSwitchGithub = async () => {
-    setGithubChecking(true)
     setGithubError('')
     try {
       await api.clearGithubRegisterSession()
-      setGithubProfile(null)
-    } catch (_) {
-    } finally {
-      setGithubChecking(false)
-    }
+    } catch (_) {}
+    setGithubProfile(null)
+    setGithubToken('')
   }
 
   const handleCreateAccount = async (e) => {
@@ -267,6 +306,7 @@ export default function RegisterPage({ session, setSession }) {
           password: form.password,
           confirmPassword: form.confirmPassword,
           consentAccepted: true,
+          ...(githubToken ? { githubVerificationToken: githubToken } : {}),
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -436,13 +476,20 @@ export default function RegisterPage({ session, setSession }) {
                 </div>
                 <div>
                   <h2 className="text-lg font-bold font-heading text-text">
-                    {syncComplete ? 'GitHub Telemetry Ready!' : 'Syncing your data...'}
+                    {syncComplete ? 'GitHub Telemetry Ready!' : 'Account created. Syncing your GitHub data...'}
                   </h2>
                   <p className="text-xs text-text-muted mt-1 max-w-sm">
                     {syncComplete
                       ? 'Your repositories, commits, and contribution heatmap are linked. Opening your dashboard...'
-                      : 'We are fetching your public repositories, commits, pull requests, and language skills from GitHub.'}
+                      : 'We are fetching your public repositories, commits, pull requests, issues, and language skills from GitHub.'}
                   </p>
+                </div>
+                <div className="w-full max-w-xs h-1.5 rounded-full bg-surface-2 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-700 ${
+                      syncComplete ? 'w-full bg-emerald-400' : 'w-2/3 bg-accent animate-pulse'
+                    }`}
+                  />
                 </div>
                 <Button
                   variant="primary"
@@ -640,91 +687,25 @@ export default function RegisterPage({ session, setSession }) {
                   </form>
                 )}
 
-                {/* STEP 2: VERIFY GITHUB VIA OAUTH */}
+                {/* STEP 2: VERIFY GITHUB PROFILE INTEGRATION */}
                 {step === 2 && (
                   <div className="flex flex-col gap-5">
-                    <div className="p-4 rounded-xl bg-surface-2/70 border border-border">
-                      <h2 className="text-sm font-bold font-heading text-text mb-1">
-                        Prove GitHub Ownership via OAuth
-                      </h2>
-                      <p className="text-xs text-text-muted leading-relaxed">
-                        Connect your GitHub account cleanly with read-only public scopes (<code className="text-text font-mono">read:user</code>, <code className="text-text font-mono">user:email</code>). We verify your numeric GitHub ID automatically and never access private repositories.
-                      </p>
-                    </div>
-
-                    {githubError && (
-                      <div
-                        role="alert"
-                        className="p-3.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2.5"
-                      >
-                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-                        <span>{githubError}</span>
-                      </div>
-                    )}
-
-                    {githubChecking ? (
-                      <div className="p-6 rounded-xl border border-border bg-surface-2/40 flex items-center justify-center gap-3 text-xs text-text-muted">
-                        <Loader2 className="w-4 h-4 animate-spin text-accent" />
-                        <span>Checking verified GitHub session...</span>
-                      </div>
-                    ) : githubProfile ? (
-                      <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col gap-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <img
-                              src={githubProfile.avatarUrl}
-                              alt={`${githubProfile.username} avatar`}
-                              className="w-12 h-12 rounded-full border border-emerald-400/50 object-cover shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-sm text-text truncate">
-                                  {githubProfile.displayName || githubProfile.username}
-                                </span>
-                                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                              </div>
-                              <div className="text-xs text-emerald-300 font-mono truncate">
-                                @{githubProfile.username} • ID #{githubProfile.githubId}
-                              </div>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={handleSwitchGithub}
-                            className="text-xs text-text-muted hover:text-text underline shrink-0 cursor-pointer"
-                          >
-                            Switch account
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-emerald-500/20 text-xs">
-                          <div className="flex items-center gap-2 text-text">
-                            <FolderGit2 className="w-4 h-4 text-emerald-400" />
-                            <span>
-                              <strong>{githubProfile.publicRepos}</strong> public repos
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-text">
-                            <Users className="w-4 h-4 text-emerald-400" />
-                            <span>
-                              <strong>{githubProfile.followers}</strong> followers
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button
-                        variant="secondary"
-                        size="lg"
-                        type="button"
-                        onClick={handleConnectGithub}
-                        icon={GithubIcon}
-                        className="w-full py-3.5"
-                      >
-                        Connect GitHub Account
-                      </Button>
-                    )}
+                    <GitHubProfileIntegration
+                      badgeNumber={2}
+                      typedUsername={typedGithubUsername}
+                      onTypedUsernameChange={setTypedGithubUsername}
+                      verifiedProfile={githubProfile}
+                      verificationToken={githubToken}
+                      checkingInitialSession={githubChecking}
+                      initialError={githubError}
+                      beforeRedirect={saveNonPasswordDraft}
+                      onVerified={({ profile, token }) => {
+                        setGithubProfile(profile)
+                        setGithubToken(token)
+                        setGithubError('')
+                      }}
+                      onClearVerification={handleSwitchGithub}
+                    />
 
                     <div className="flex items-center justify-between gap-3 pt-2">
                       <Button
@@ -789,7 +770,7 @@ export default function RegisterPage({ session, setSession }) {
                         <div>
                           <span className="text-text-muted block">Verified GitHub</span>
                           <span className="font-mono font-semibold text-emerald-400">
-                            @{githubProfile?.username}
+                            @{githubProfile?.login || githubProfile?.username}
                           </span>
                         </div>
                       </div>
@@ -834,7 +815,7 @@ export default function RegisterPage({ session, setSession }) {
                         size="md"
                         type="submit"
                         loading={submitting}
-                        disabled={submitting || !consentAccepted}
+                        disabled={submitting || !consentAccepted || !githubProfile}
                         className="flex-1 py-3"
                       >
                         {submitting ? 'Creating account...' : 'Create account'}

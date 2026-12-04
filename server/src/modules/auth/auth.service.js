@@ -8,6 +8,9 @@ import { Staff } from "../../models/Staff.js";
 import { GithubAccount } from "../../models/GithubAccount.js";
 import { AuditLog } from "../../models/AuditLog.js";
 import { Setting } from "../../models/Setting.js";
+import { OAuthState } from "../../models/OAuthState.js";
+import { getRedisClient } from "../../config/redis.js";
+import { normalizeGithubHandle } from "../github/github.service.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { env } from "../../config/env.js";
 import { encryptToken, decryptToken } from "../../utils/encryptToken.js";
@@ -24,10 +27,11 @@ function getOAuthStateSecret() {
   return env.SESSION_SECRET || env.JWT_SECRET;
 }
 
-function signOAuthState(mode = "login") {
+function signOAuthState(mode = "login", delivery = "popup") {
   const payload = {
-    n: crypto.randomBytes(16).toString("hex"),
+    n: crypto.randomBytes(24).toString("hex"),
     m: mode === "register" ? "register" : "login",
+    d: delivery === "redirect" ? "r" : "p",
     ts: Date.now(),
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -36,6 +40,90 @@ function signOAuthState(mode = "login") {
     .update(encoded)
     .digest("hex");
   return `${encoded}.${sig}`;
+}
+
+export function decodeOAuthStateHint(stateToken) {
+  try {
+    if (!stateToken || typeof stateToken !== "string") return { intent: "login", delivery: "popup" };
+    const encoded = stateToken.split(".")[0];
+    if (!encoded) return { intent: "login", delivery: "popup" };
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    return {
+      intent: parsed?.m === "register" ? "register" : "login",
+      delivery: parsed?.d === "r" ? "redirect" : "popup",
+    };
+  } catch {
+    return { intent: "login", delivery: "popup" };
+  }
+}
+
+async function storeOAuthState(record) {
+  const ttlSeconds = 10 * 60;
+  // Store in Redis when actively connected
+  try {
+    const redis = getRedisClient();
+    if (redis && redis.status === "ready") {
+      await redis.set(`oauth:state:${record.state}`, JSON.stringify(record), "EX", ttlSeconds);
+    }
+  } catch (err) {
+    logger.warn(`Redis OAuth state store notice: ${err.message}`);
+  }
+
+  // Always store in MongoDB TTL collection so serverless single-use works with or without Redis
+  await OAuthState.create({
+    state: record.state,
+    intent: record.intent,
+    typedUsername: record.typedUsername || "",
+    codeVerifier: record.codeVerifier || "",
+    redirectUri: record.redirectUri,
+    clientOrigin: record.clientOrigin,
+    delivery: record.delivery || "popup",
+    expiresAt: new Date(Date.now() + ttlSeconds * 1000),
+  });
+}
+
+async function consumeOAuthState(stateToken) {
+  if (!stateToken || typeof stateToken !== "string") return null;
+
+  // 1. Verify HMAC integrity & 10-min timestamp window first
+  const hmacParsed = verifyOAuthState(stateToken);
+  if (!hmacParsed) return null;
+
+  let record = null;
+
+  // 2. Atomically consume single-use state from MongoDB (primary durable store across serverless)
+  const doc = await OAuthState.findOneAndDelete({
+    state: stateToken,
+    expiresAt: { $gt: new Date() },
+  }).lean();
+
+  if (doc) {
+    record = {
+      state: doc.state,
+      intent: doc.intent,
+      typedUsername: doc.typedUsername || "",
+      codeVerifier: doc.codeVerifier || "",
+      redirectUri: doc.redirectUri,
+      clientOrigin: doc.clientOrigin,
+      delivery: doc.delivery || "popup",
+      createdAt: doc.createdAt,
+    };
+  }
+
+  // 3. Also atomically check/remove from Redis if connected
+  try {
+    const redis = getRedisClient();
+    if (redis && redis.status === "ready") {
+      const redisRaw = await redis.getdel(`oauth:state:${stateToken}`);
+      if (!record && redisRaw) {
+        record = JSON.parse(redisRaw);
+      }
+    }
+  } catch (err) {
+    logger.warn(`Redis OAuth state consume notice: ${err.message}`);
+  }
+
+  return record;
 }
 
 function verifyOAuthState(stateToken) {
@@ -85,11 +173,13 @@ function formatZodFieldErrors(zodError) {
 
 export class AuthService {
   /**
-   * Generates the GitHub OAuth authorization URL with HMAC-signed CSRF state and PKCE challenge
+   * Generates the GitHub OAuth authorization URL with single-use state & PKCE challenge
    */
-  getGithubAuthorizeUrl(options = {}) {
-    const mode = options.mode === "register" ? "register" : "login";
-    const state = signOAuthState(mode);
+  async getGithubAuthorizeUrl(options = {}) {
+    const intent = (options.intent || options.mode) === "register" ? "register" : "login";
+    const delivery = options.delivery === "redirect" ? "redirect" : "popup";
+    const typedUsername = normalizeGithubHandle(options.username || "").toLowerCase();
+    const state = signOAuthState(intent, delivery);
     const codeVerifier = crypto.randomBytes(32).toString("base64url");
     const codeChallenge = crypto
       .createHash("sha256")
@@ -98,7 +188,19 @@ export class AuthService {
 
     const baseUrl = "https://github.com/login/oauth/authorize";
     const originBase = (options.callbackOrigin || env.CLIENT_URL).replace(/\/+$/, "");
-    const redirectUri = process.env.GITHUB_CALLBACK_URL || `${originBase}/api/auth/github/callback`;
+    const redirectUri = env.GITHUB_CALLBACK_URL || `${originBase}/api/auth/github/callback`;
+    const clientOrigin = (options.clientOrigin || env.FRONTEND_ORIGIN || env.CLIENT_URL).replace(/\/+$/, "");
+
+    await storeOAuthState({
+      state,
+      intent,
+      typedUsername,
+      codeVerifier,
+      redirectUri,
+      clientOrigin,
+      delivery,
+    });
+
     const params = new URLSearchParams({
       client_id: env.GITHUB_CLIENT_ID,
       state,
@@ -106,71 +208,113 @@ export class AuthService {
       code_challenge_method: "S256",
       scope: "read:user user:email",
       redirect_uri: redirectUri,
+      allow_signup: "false",
     });
 
     return {
       url: `${baseUrl}?${params.toString()}`,
       state,
       codeVerifier,
-      mode,
+      redirectUri,
+      intent,
+      mode: intent,
+      delivery,
     };
   }
 
   /**
    * Handles GitHub OAuth callback for both self-registration verification and login.
-   * Uses HMAC-signed state + double-submit cookie verification (CSRF protection).
+   * Enforces atomic single-use state consumption, PKCE verification, handle matching, and uniqueness.
    */
   async handleGithubCallback(code, state, cookieState, cookieVerifier, reqMeta = {}) {
-    const parsedState = verifyOAuthState(state);
-    if (!state || !cookieState || state !== cookieState || !parsedState) {
-      throw new ApiError(
+    const stateRecord = await consumeOAuthState(state);
+    if (!stateRecord) {
+      throw makeAuthError(
         400,
-        "Invalid or expired OAuth state parameter (CSRF protection failed)."
+        "OAuth verification session expired or already used. Please try again.",
+        { code: "STATE_INVALID_OR_REPLAYED" }
+      );
+    }
+
+    // If browser cookie state is present, also verify it matches to harden CSRF in same-site flows
+    if (cookieState && cookieState !== state) {
+      throw makeAuthError(
+        400,
+        "OAuth state mismatch detected. Please start GitHub verification again.",
+        { code: "CSRF_MISMATCH" }
       );
     }
 
     if (!code) {
-      throw new ApiError(400, "Missing authorization code from GitHub.");
+      throw makeAuthError(400, "Missing authorization code from GitHub.", {
+        code: "MISSING_CODE",
+      });
     }
 
-    // 1. Exchange code for access & refresh tokens
+    const effectiveVerifier = stateRecord.codeVerifier || cookieVerifier || "";
+
+    // 1. Exchange code for access & refresh tokens (retry once on transient 5xx)
     let tokenData;
-    try {
-      const response = await axios.post(
-        "https://github.com/login/oauth/access_token",
-        {
-          client_id: env.GITHUB_CLIENT_ID,
-          client_secret: env.GITHUB_CLIENT_SECRET,
-          code,
-          ...(cookieVerifier ? { code_verifier: cookieVerifier } : {}),
-        },
-        {
-          headers: { Accept: "application/json" },
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await axios.post(
+          "https://github.com/login/oauth/access_token",
+          {
+            client_id: env.GITHUB_CLIENT_ID,
+            client_secret: env.GITHUB_CLIENT_SECRET,
+            code,
+            redirect_uri: stateRecord.redirectUri,
+            ...(effectiveVerifier ? { code_verifier: effectiveVerifier } : {}),
+          },
+          {
+            headers: { Accept: "application/json" },
+            timeout: 8000,
+          }
+        );
+        tokenData = response.data;
+        break;
+      } catch (err) {
+        const status = err.response?.status;
+        if (attempt === 0 && (!status || status >= 500)) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
         }
-      );
-      tokenData = response.data;
-    } catch (err) {
-      throw new ApiError(502, `GitHub token exchange failed: ${err.message}`);
+        throw makeAuthError(502, "GitHub is unreachable or rate limited. Try again.", {
+          code: "GITHUB_UNREACHABLE",
+        });
+      }
     }
 
-    if (tokenData.error) {
-      throw new ApiError(
+    if (tokenData?.error) {
+      if (tokenData.error === "redirect_uri_mismatch") {
+        logger.error(
+          `[GITHUB OAUTH] redirect_uri_mismatch! Sent redirect_uri=${stateRecord.redirectUri}. Verify GITHUB_CALLBACK_URL and GitHub OAuth App Authorization callback URL match identically.`
+        );
+        throw makeAuthError(
+          400,
+          "GitHub OAuth callback URL mismatch. Contact administrator to align GITHUB_CALLBACK_URL.",
+          { code: "REDIRECT_URI_MISMATCH" }
+        );
+      }
+      if (tokenData.error === "access_denied") {
+        throw makeAuthError(403, "You denied access on GitHub.", { code: "ACCESS_DENIED" });
+      }
+      throw makeAuthError(
         400,
-        `GitHub OAuth error: ${tokenData.error_description || tokenData.error}`
+        `GitHub OAuth error: ${tokenData.error_description || tokenData.error}`,
+        { code: "OAUTH_TOKEN_ERROR" }
       );
     }
 
-    const {
-      access_token,
-      expires_in,
-      refresh_token,
-    } = tokenData;
+    const { access_token, expires_in, refresh_token } = tokenData || {};
 
     if (!access_token) {
-      throw new ApiError(502, "No access token returned by GitHub.");
+      throw makeAuthError(502, "GitHub is unreachable or rate limited. Try again.", {
+        code: "GITHUB_UNREACHABLE",
+      });
     }
 
-    // 2. Fetch authenticated GitHub user profile (real numeric GitHub ID + stats)
+    // 2. Fetch authenticated GitHub user profile AND verified emails (best-effort for private emails)
     let githubUser;
     try {
       const userRes = await axios.get("https://api.github.com/user", {
@@ -179,16 +323,65 @@ export class AuthService {
           Accept: "application/vnd.github+json",
           "User-Agent": "GitHub-Insight-Campus/1.0.0",
         },
+        timeout: 8000,
       });
       githubUser = userRes.data;
     } catch (err) {
-      throw new ApiError(502, `Failed to retrieve GitHub user profile: ${err.message}`);
+      const status = err.response?.status;
+      if (status === 401) {
+        throw makeAuthError(401, "GitHub authorization expired. Please retry.", {
+          code: "GITHUB_UNAUTHORIZED",
+        });
+      }
+      if (status === 403 || status === 429) {
+        throw makeAuthError(429, "GitHub is unreachable or rate limited. Try again.", {
+          code: "GITHUB_RATE_LIMITED",
+        });
+      }
+      throw makeAuthError(502, "GitHub is unreachable or rate limited. Try again.", {
+        code: "GITHUB_UNREACHABLE",
+      });
+    }
+
+    let verifiedEmail = githubUser.email ? String(githubUser.email).toLowerCase() : "";
+    try {
+      const emailsRes = await axios.get("https://api.github.com/user/emails", {
+        headers: {
+          Authorization: `Bearer ${access_token}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "GitHub-Insight-Campus/1.0.0",
+        },
+        timeout: 5000,
+      });
+      if (Array.isArray(emailsRes.data)) {
+        const primary =
+          emailsRes.data.find((e) => e.primary && e.verified) ||
+          emailsRes.data.find((e) => e.verified);
+        if (primary?.email) {
+          verifiedEmail = String(primary.email).toLowerCase();
+        }
+      }
+    } catch {
+      // Private email scope / unavailable: still succeed cleanly using form college email
     }
 
     const githubIdStr = String(githubUser.id);
-    const loginLower = githubUser.login.toLowerCase();
+    const loginLower = String(githubUser.login || "").toLowerCase();
 
-    // 3. Look up existing Student strictly by githubId (or unlinked legacy githubUsername)
+    // 3. Enforce typed handle match when student provided a handle in Step 2
+    if (
+      stateRecord.intent === "register" &&
+      stateRecord.typedUsername &&
+      stateRecord.typedUsername.toLowerCase() !== loginLower
+    ) {
+      throw makeAuthError(
+        409,
+        `The GitHub account you signed in with (@${githubUser.login}) does not match the username you entered (@${stateRecord.typedUsername}).`,
+        { code: "USERNAME_MISMATCH" }
+      );
+    }
+
+    // 4. Look up existing Student strictly by githubId (or unlinked legacy githubUsername)
     const student = await Student.findOne({
       $and: [
         {
@@ -204,7 +397,25 @@ export class AuthService {
       ],
     });
 
-    const buildRegSessionToken = () => {
+    const verifiedAtIso = new Date().toISOString();
+    const publicProfile = {
+      id: githubIdStr,
+      githubId: githubIdStr,
+      login: githubUser.login,
+      username: githubUser.login,
+      displayName: githubUser.name || githubUser.login,
+      name: githubUser.name || githubUser.login,
+      avatarUrl: githubUser.avatar_url || "",
+      profileUrl: githubUser.html_url || `https://github.com/${githubUser.login}`,
+      verifiedEmail,
+      publicRepos: githubUser.public_repos ?? 0,
+      followers: githubUser.followers ?? 0,
+      createdAt: githubUser.created_at || null,
+      bio: githubUser.bio || "",
+      verifiedAt: verifiedAtIso,
+    };
+
+    const buildVerificationToken = () => {
       let encryptedAccessToken = "";
       let encryptedRefreshToken = null;
       try {
@@ -215,42 +426,53 @@ export class AuthService {
       }
       return jwt.sign(
         {
-          purpose: "github_self_register",
+          purpose: "register",
           githubId: githubIdStr,
+          login: githubUser.login,
           githubUsername: loginLower,
-          displayName: githubUser.name || githubUser.login,
-          avatarUrl: githubUser.avatar_url || "",
-          profileUrl: githubUser.html_url || `https://github.com/${githubUser.login}`,
-          email: githubUser.email ? githubUser.email.toLowerCase() : "",
-          publicRepos: githubUser.public_repos || 0,
-          followers: githubUser.followers || 0,
-          bio: githubUser.bio || "",
+          displayName: publicProfile.name,
+          name: publicProfile.name,
+          avatarUrl: publicProfile.avatarUrl,
+          profileUrl: publicProfile.profileUrl,
+          verifiedEmail,
+          email: verifiedEmail,
+          publicRepos: publicProfile.publicRepos,
+          followers: publicProfile.followers,
+          createdAt: publicProfile.createdAt,
+          bio: publicProfile.bio,
           encryptedAccessToken,
           encryptedRefreshToken,
           tokenExpiresAt: expires_in ? new Date(Date.now() + expires_in * 1000).toISOString() : null,
-          verifiedAt: new Date().toISOString(),
+          verifiedAt: verifiedAtIso,
         },
         env.JWT_SECRET,
-        { expiresIn: "30m" }
+        { expiresIn: "15m" }
       );
     };
 
-    // 4A. Self-registration verification flow (/register Step 2)
-    if (parsedState.m === "register") {
+    // 5A. Self-registration verification flow (/register Step 2)
+    if (stateRecord.intent === "register") {
       if (student) {
-        return {
-          redirectUrl: "/register?step=2&oauthError=github_already_linked",
-        };
+        throw makeAuthError(
+          409,
+          "This GitHub account is already linked to another student.",
+          { code: "ALREADY_LINKED" }
+        );
       }
-      const githubRegToken = buildRegSessionToken();
+      const githubVerificationToken = buildVerificationToken();
       return {
         mode: "register",
-        githubRegToken,
-        redirectUrl: "/register?step=2&github=verified",
+        intent: "register",
+        delivery: stateRecord.delivery,
+        clientOrigin: stateRecord.clientOrigin,
+        githubVerificationToken,
+        githubRegToken: githubVerificationToken,
+        profile: publicProfile,
+        redirectUrl: "/register?step=github&verified=1",
       };
     }
 
-    // 4B. Login flow ("Continue with GitHub"): if unlinked, send to /register Step 2 prefilled
+    // 5B. Login flow ("Continue with GitHub"): if unlinked, send to /register Step 2 preloaded
     if (!student) {
       await AuditLog.create({
         actorId: null,
@@ -264,11 +486,16 @@ export class AuthService {
         userAgent: reqMeta.userAgent || "",
       });
 
-      const githubRegToken = buildRegSessionToken();
+      const githubVerificationToken = buildVerificationToken();
       return {
         mode: "register_prefill",
-        githubRegToken,
-        redirectUrl: "/register?step=2&github=prefilled",
+        intent: "login",
+        delivery: stateRecord.delivery,
+        clientOrigin: stateRecord.clientOrigin,
+        githubVerificationToken,
+        githubRegToken: githubVerificationToken,
+        profile: publicProfile,
+        redirectUrl: "/register?step=github&verified=1",
       };
     }
 
@@ -291,12 +518,18 @@ export class AuthService {
 
       return {
         redirectError: "suspended",
+        intent: "login",
+        delivery: stateRecord.delivery,
+        clientOrigin: stateRecord.clientOrigin,
       };
     }
 
     if (student.status === "pending") {
       return {
         redirectUrl: "/pending-approval",
+        intent: "login",
+        delivery: stateRecord.delivery,
+        clientOrigin: stateRecord.clientOrigin,
       };
     }
 
@@ -384,6 +617,10 @@ export class AuthService {
     });
 
     return {
+      mode: "login",
+      intent: "login",
+      delivery: stateRecord.delivery,
+      clientOrigin: stateRecord.clientOrigin,
       student,
       token,
       refreshToken,
@@ -462,13 +699,9 @@ export class AuthService {
       isActive: true,
     });
 
-    if (!githubAccount) {
-      throw new ApiError(404, "No linked GitHub account found to disconnect.");
-    }
-
     // Attempt token revocation with GitHub application endpoint if configured
     try {
-      if (githubAccount.accessToken) {
+      if (githubAccount?.accessToken && githubAccount.accessToken !== "revoked") {
         const plainToken = decryptToken(githubAccount.accessToken);
         await axios.delete(
           `https://api.github.com/applications/${env.GITHUB_CLIENT_ID}/grant`,
@@ -489,15 +722,19 @@ export class AuthService {
       // Best-effort remote revocation
     }
 
-    // Remove tokens and deactivate link
-    githubAccount.accessToken = "revoked";
-    githubAccount.refreshToken = null;
-    githubAccount.isActive = false;
-    githubAccount.syncStatus = "failed";
-    await githubAccount.save();
+    // Remove tokens and deactivate link (if present) while preserving githubId uniqueness constraint
+    if (githubAccount) {
+      githubAccount.accessToken = "revoked";
+      githubAccount.refreshToken = null;
+      githubAccount.isActive = false;
+      githubAccount.syncStatus = "failed";
+      await githubAccount.save();
+    }
 
     student.githubAccountId = null;
-    student.githubUsername = null;
+    student.githubVerified = false;
+    student.githubVerifiedAt = null;
+    student.ownershipVerifiedAt = null;
     await student.save();
 
     // Audit log
@@ -507,7 +744,10 @@ export class AuthService {
       action: "DISCONNECT_GITHUB",
       targetType: "Student",
       targetId: student._id.toString(),
-      details: { githubId: githubAccount.githubId, username: githubAccount.username },
+      details: {
+        githubId: githubAccount?.githubId || student.githubId || "",
+        username: githubAccount?.username || student.githubUsername || "",
+      },
     });
 
     return {
@@ -795,7 +1035,10 @@ export class AuthService {
     }
     try {
       const decoded = jwt.verify(githubRegToken, env.JWT_SECRET);
-      if (decoded.purpose !== "github_self_register" || !decoded.githubId) {
+      if (
+        (decoded.purpose !== "register" && decoded.purpose !== "github_self_register") ||
+        !decoded.githubId
+      ) {
         return { verified: false, github: null };
       }
 
@@ -814,17 +1057,25 @@ export class AuthService {
         };
       }
 
+      const loginHandle = decoded.login || decoded.githubUsername;
       return {
         verified: true,
         alreadyLinked: false,
+        token: githubRegToken,
         github: {
+          id: String(decoded.githubId),
           githubId: String(decoded.githubId),
-          username: decoded.githubUsername,
-          displayName: decoded.displayName,
+          login: loginHandle,
+          username: loginHandle,
+          name: decoded.name || decoded.displayName || loginHandle,
+          displayName: decoded.displayName || decoded.name || loginHandle,
           avatarUrl: decoded.avatarUrl,
           profileUrl: decoded.profileUrl,
+          verifiedEmail: decoded.verifiedEmail || decoded.email || "",
           publicRepos: decoded.publicRepos || 0,
           followers: decoded.followers || 0,
+          createdAt: decoded.createdAt || null,
+          bio: decoded.bio || "",
           verifiedAt: decoded.verifiedAt,
         },
       };
@@ -849,13 +1100,16 @@ export class AuthService {
     let ghSession;
     try {
       ghSession = jwt.verify(githubRegToken, env.JWT_SECRET);
-      if (ghSession.purpose !== "github_self_register" || !ghSession.githubId) {
-        throw new Error("Invalid session purpose");
+      if (
+        (ghSession.purpose !== "register" && ghSession.purpose !== "github_self_register") ||
+        !ghSession.githubId
+      ) {
+        throw new Error("Invalid verification token purpose");
       }
     } catch {
       throw makeAuthError(
         400,
-        "Your GitHub verification session expired. Please click Connect GitHub again.",
+        "Your GitHub verification token is invalid or expired. Please click Verify on GitHub again.",
         { code: "GITHUB_SESSION_EXPIRED" }
       );
     }
@@ -936,7 +1190,7 @@ export class AuthService {
     const rollNumber = validation.data.rollNo.toUpperCase();
     const email = validation.data.email.toLowerCase();
     const githubIdStr = String(ghSession.githubId);
-    const githubUsername = String(ghSession.githubUsername).toLowerCase();
+    const githubUsername = String(ghSession.login || ghSession.githubUsername || "").toLowerCase();
 
     // Enforce unique rollNo, email, and githubId / githubUsername
     const existingConflict = await Student.findOne({
@@ -997,6 +1251,7 @@ export class AuthService {
       githubId: githubIdStr,
       githubVerified: true,
       githubVerifiedAt: verifiedAt,
+      githubCreatedAt: ghSession.createdAt ? new Date(ghSession.createdAt) : null,
       ownershipVerifiedAt: verifiedAt,
       githubFollowers: ghSession.followers || 0,
       publicRepoCount: ghSession.publicRepos || 0,

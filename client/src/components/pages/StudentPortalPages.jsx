@@ -196,6 +196,7 @@ export function StudentSettingsPage({ session, setSession, notify }) {
   const [weeklyGoal, setWeeklyGoal] = useState(user.weeklyGoal || 10)
   const [savingPrefs, setSavingPrefs] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [revokingGithub, setRevokingGithub] = useState(false)
 
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -285,17 +286,24 @@ export function StudentSettingsPage({ session, setSession, notify }) {
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-base font-bold font-heading text-text">{user.name}</h2>
-              <Badge size="sm" variant="success">
-                <CheckCircle2 className="w-3 h-3 inline mr-1" />
-                GitHub Verified
-              </Badge>
+              {user.githubVerified !== false ? (
+                <Badge size="sm" variant="success">
+                  <CheckCircle2 className="w-3 h-3 inline mr-1" />
+                  GitHub Verified
+                </Badge>
+              ) : (
+                <Badge size="sm" variant="warning">
+                  <AlertTriangle className="w-3 h-3 inline mr-1" />
+                  Verification Revoked
+                </Badge>
+              )}
             </div>
             <div className="text-xs text-text-muted mt-0.5 font-mono">
               @{user.githubUsername || user.username} · {user.rollNo} · {user.email}
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <a
             href={`https://github.com/${user.githubUsername || user.username}`}
             target="_blank"
@@ -324,6 +332,43 @@ export function StudentSettingsPage({ session, setSession, notify }) {
           >
             Re-sync Now
           </Button>
+          {user.githubVerified !== false ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={revokingGithub}
+              onClick={async () => {
+                setRevokingGithub(true)
+                try {
+                  await api.disconnectGithub()
+                  const updated = await api.getSession()
+                  setSession?.(updated)
+                  notify?.('GitHub OAuth token revoked. Click Re-verify on GitHub anytime to reconnect.')
+                } catch (err) {
+                  notify?.(err.message || 'Could not disconnect GitHub.')
+                } finally {
+                  setRevokingGithub(false)
+                }
+              }}
+            >
+              Disconnect GitHub
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const rawBase = (
+                  import.meta.env.VITE_API_URL ||
+                  import.meta.env.VITE_API_BASE_URL ||
+                  '/api'
+                ).replace(/\/+$/, '')
+                window.location.href = `${rawBase}/auth/github/start?intent=login&delivery=redirect`
+              }}
+            >
+              Re-verify on GitHub
+            </Button>
+          )}
         </div>
       </GlassCard>
 

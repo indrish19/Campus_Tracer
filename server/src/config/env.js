@@ -26,6 +26,11 @@ const requiredEnvVars = [
   "TOKEN_ENCRYPTION_KEY",
 ];
 
+const rawTokenEncKey = process.env.TOKEN_ENC_KEY || process.env.TOKEN_ENCRYPTION_KEY;
+if (rawTokenEncKey && !process.env.TOKEN_ENCRYPTION_KEY) {
+  process.env.TOKEN_ENCRYPTION_KEY = rawTokenEncKey;
+}
+
 const missing = requiredEnvVars.filter(
   (key) => !process.env[key] || process.env[key].trim() === ""
 );
@@ -45,12 +50,15 @@ export const env = Object.freeze({
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || "7d",
   SESSION_SECRET: process.env.SESSION_SECRET,
   CLIENT_URL: process.env.CLIENT_URL || "http://localhost:5173",
+  FRONTEND_ORIGIN: (process.env.FRONTEND_ORIGIN || process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, ""),
+  GITHUB_CALLBACK_URL: (process.env.GITHUB_CALLBACK_URL || "").trim(),
   GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID,
   GITHUB_CLIENT_SECRET: process.env.GITHUB_CLIENT_SECRET,
   GITHUB_APP_ID: process.env.GITHUB_APP_ID,
   GITHUB_APP_PRIVATE_KEY: process.env.GITHUB_APP_PRIVATE_KEY,
   GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET,
-  TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY,
+  TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY || process.env.TOKEN_ENC_KEY,
+  TOKEN_ENC_KEY: process.env.TOKEN_ENC_KEY || process.env.TOKEN_ENCRYPTION_KEY,
   ADMIN_USERNAME: process.env.ADMIN_USERNAME || "campus_admin",
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || "",
   ROLL_NUMBER_REGEX: process.env.ROLL_NUMBER_REGEX || "^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$",

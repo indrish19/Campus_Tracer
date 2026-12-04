@@ -391,8 +391,11 @@ export const httpAdapter = {
   },
   // Auth v2 self-registration, unified login, password reset & logout-all
   getAuthConfig: () => request('/auth/config').then((res) => res?.data || res),
+  checkGithubHandle: (username) =>
+    request('/github/check', { query: { username } }).then((res) => res?.data || res),
   getGithubRegisterStatus: () => request('/auth/register/github-status').then((res) => res?.data || res),
   clearGithubRegisterSession: () => request('/auth/register/github-session', { method: 'DELETE' }),
+  disconnectGithub: () => request('/auth/disconnect', { method: 'POST', body: {} }),
   forgotPassword: (identifier) => request('/auth/forgot-password', { method: 'POST', body: { identifier } }).then((res) => res?.data || res),
   resetPassword: (payload) => request('/auth/reset-password', { method: 'POST', body: payload }),
   logoutEverywhere: async () => {

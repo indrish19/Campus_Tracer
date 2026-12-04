@@ -81,6 +81,12 @@ export const triggerSync = asyncHandler(async (req, res) => {
   ).send(res);
 });
 
+export const checkHandle = asyncHandler(async (req, res) => {
+  const raw = req.query.username || req.params.username || "";
+  const result = await githubService.checkPublicHandle(String(raw));
+  return new ApiResponse(200, "GitHub handle check completed", result).send(res);
+});
+
 export const verifyUsername = asyncHandler(async (req, res) => {
   const { username } = req.params;
   const result = await githubService.verifyUser(username);

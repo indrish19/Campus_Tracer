@@ -44,9 +44,9 @@ import activityRoutes from "./modules/activity/activity.routes.js";
 
 const app = express();
 
-// On Vercel serverless, trust reverse proxy and ensure cached MongoDB connection per request
+// Trust first reverse proxy hop and ensure cached MongoDB connection on Vercel serverless
+app.set("trust proxy", 1);
 if (process.env.VERCEL) {
-  app.set("trust proxy", 1);
   app.use(async (req, res, next) => {
     try {
       await ensureServerlessDb();
@@ -57,19 +57,23 @@ if (process.env.VERCEL) {
   });
 }
 
-// Security headers
-app.use(helmet());
+// Security headers (allow OAuth popups to keep window.opener communication across navigations)
+app.use(
+  helmet({
+    crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+  })
+);
 
 // Cookie parser for JWT and session cookies
 app.use(cookieParser());
 
-// CORS configuration with dynamic origin matching for campus clients
+// CORS configuration with exact FRONTEND_ORIGIN / campus origins and credentials support
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like curl, mobile, or same-origin)
       if (!origin) return callback(null, true);
       const allowedOrigins = [
+        env.FRONTEND_ORIGIN,
         env.CLIENT_URL,
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -79,10 +83,14 @@ app.use(
         "http://127.0.0.1:3000",
       ].filter(Boolean);
 
-      if (allowedOrigins.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      if (
+        allowedOrigins.includes(origin) ||
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+        /^https:\/\/github-tracer(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(origin)
+      ) {
         return callback(null, origin);
       }
-      return callback(null, origin);
+      return callback(new ApiError(403, `Origin '${origin}' is not permitted by CORS.`));
     },
     credentials: true,
     allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token", "Accept"],

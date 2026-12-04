@@ -1,5 +1,6 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
+import axios from "axios";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { createTestContext } from "./testHelper.js";
@@ -9,6 +10,8 @@ import { GithubAccount } from "../src/models/GithubAccount.js";
 import { Staff } from "../src/models/Staff.js";
 import { Setting } from "../src/models/Setting.js";
 import { AuditLog } from "../src/models/AuditLog.js";
+import { OAuthState } from "../src/models/OAuthState.js";
+import { authService } from "../src/modules/auth/auth.service.js";
 
 function extractCookieMap(headers) {
   const map = {};
@@ -104,6 +107,10 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
     if (createdAuditIds.length > 0) {
       await AuditLog.deleteMany({ _id: { $in: createdAuditIds } });
     }
+    await OAuthState.deleteMany({
+      typedUsername: { $in: [studentGithubUser, `oauth-${stamp}`, `other-${stamp}`, ""] },
+    });
+    mock.restoreAll();
     await teardown();
   });
 
@@ -118,16 +125,26 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
     assert.equal(typeof cfg.requireApproval, "boolean");
   });
 
-  await t.test("GET /api/auth/github handles placeholder credentials without redirecting to github.com 404", async () => {
-    const res = await fetch(`${baseUrl}/api/auth/github?mode=register`, {
+  await t.test("GET /api/auth/github/start handles placeholder credentials without redirecting to github.com 404", async () => {
+    const res = await fetch(`${baseUrl}/api/auth/github/start?intent=register&delivery=redirect`, {
       redirect: "manual",
     });
     assert.equal(res.status, 302);
     const loc = res.headers.get("location") || "";
     if (!env.GITHUB_CLIENT_ID || env.GITHUB_CLIENT_ID.startsWith("placeholder_")) {
-      assert.ok(loc.includes("/register?step=2&oauthError=github_oauth_unconfigured"));
+      assert.ok(loc.includes("/register?step=github&oauthError=github_oauth_unconfigured"));
     } else {
       assert.ok(loc.startsWith("https://github.com/login/oauth/authorize"));
+    }
+
+    // Popup mode returns CSP-nonced HTML postMessage when unconfigured
+    const popRes = await fetch(`${baseUrl}/api/auth/github/start?intent=register&delivery=popup`, {
+      redirect: "manual",
+    });
+    if (!env.GITHUB_CLIENT_ID || env.GITHUB_CLIENT_ID.startsWith("placeholder_")) {
+      assert.equal(popRes.status, 200);
+      const html = await popRes.text();
+      assert.ok(html.includes("GITHUB_OAUTH_ERROR") && html.includes("OAUTH_UNCONFIGURED"));
     }
   });
 
@@ -135,9 +152,9 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
     const res = await fetch(`${baseUrl}/api/auth/github/callback?code=fake&state=tampered.state`, {
       redirect: "manual",
     });
-    assert.equal(res.status, 302);
-    const loc = res.headers.get("location") || "";
-    assert.ok(loc.includes("/login") || loc.includes("error="));
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes("GITHUB_OAUTH_ERROR") && html.includes("STATE_INVALID_OR_REPLAYED"));
   });
 
   await t.test("POST /api/auth/register blocks spoofed registration without OAuth github_reg_session cookie", async () => {
@@ -478,5 +495,250 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
       headers: { Authorization: `Bearer ${newBearer}` },
     });
     assert.equal(staleRes.status, 401);
+  });
+
+  await t.test("E2E Checklist: /api/github/check, USERNAME_MISMATCH, Replay, ACCESS_DENIED, Tampered Token, ALREADY_LINKED, Login OAuth & Disconnect", async () => {
+    const oauthHandle = `oauth-${stamp}`;
+    const otherHandle = `other-${stamp}`;
+    const oauthGithubId = `88${stamp}9`;
+    const oauthRoll = `24341O${stamp.slice(0, 4)}`;
+    const oauthEmail = `oauth.${stamp}@gmrit.edu.in`;
+
+    let currentMockLogin = oauthHandle;
+    let currentMockId = oauthGithubId;
+
+    const postMock = mock.method(axios, "post", async (url) => {
+      if (String(url).includes("github.com/login/oauth/access_token")) {
+        return {
+          data: {
+            access_token: `gho_test_${stamp}`,
+            token_type: "bearer",
+            scope: "read:user user:email",
+          },
+        };
+      }
+      throw new Error(`Unexpected axios.post URL in test: ${url}`);
+    });
+
+    const getMock = mock.method(axios, "get", async (url) => {
+      const sUrl = String(url);
+      if (sUrl.includes(`api.github.com/users/${encodeURIComponent(oauthHandle)}`)) {
+        return {
+          data: {
+            id: Number(oauthGithubId),
+            login: oauthHandle,
+            name: "OAuth Verified Student",
+            avatar_url: "https://avatars.githubusercontent.com/u/10?v=4",
+            public_repos: 7,
+            followers: 3,
+            created_at: "2022-01-15T10:00:00Z",
+            bio: "Testing OAuth check",
+          },
+        };
+      }
+      if (sUrl === "https://api.github.com/user") {
+        return {
+          data: {
+            id: Number(currentMockId),
+            login: currentMockLogin,
+            name: "OAuth Student User",
+            avatar_url: "https://avatars.githubusercontent.com/u/10?v=4",
+            html_url: `https://github.com/${currentMockLogin}`,
+            email: null, // private email scenario: must fall back cleanly
+            public_repos: 7,
+            followers: 3,
+            created_at: "2022-01-15T10:00:00Z",
+            bio: "Bio",
+          },
+        };
+      }
+      if (sUrl === "https://api.github.com/user/emails") {
+        // Simulated private emails returning 403/empty: must still succeed cleanly!
+        const err = new Error("Forbidden");
+        err.response = { status: 403 };
+        throw err;
+      }
+      throw new Error(`Unexpected axios.get URL in test: ${url}`);
+    });
+
+    try {
+      await Setting.findOneAndUpdate({ key: "require_approval" }, { value: false }, { upsert: true });
+
+      // 1. GET /api/github/check strips '@', URL prefix, spaces & returns exists=true, alreadyLinked=false
+      const checkRes = await fetch(
+        `${baseUrl}/api/github/check?username=${encodeURIComponent(`https://github.com/@${oauthHandle} `)}`
+      );
+      assert.equal(checkRes.status, 200);
+      const checkBody = await checkRes.json();
+      assert.equal(checkBody.data.exists, true);
+      assert.equal(checkBody.data.alreadyLinked, false);
+      assert.equal(checkBody.data.login, oauthHandle);
+
+      // 2. Typed handle differs from GitHub account -> USERNAME_MISMATCH
+      const mismatchStart = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        username: oauthHandle,
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      assert.ok(mismatchStart.url.includes("allow_signup=false"));
+      currentMockLogin = otherHandle;
+      const mismatchCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_mismatch&state=${encodeURIComponent(mismatchStart.state)}`
+      );
+      assert.equal(mismatchCb.status, 200);
+      const mismatchHtml = await mismatchCb.text();
+      assert.ok(mismatchHtml.includes("USERNAME_MISMATCH"));
+      assert.ok(mismatchHtml.includes(otherHandle));
+      assert.ok(mismatchHtml.includes(oauthHandle));
+
+      // 3. Replay callback with the exact same state -> rejected (STATE_INVALID_OR_REPLAYED)
+      const replayCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_mismatch&state=${encodeURIComponent(mismatchStart.state)}`
+      );
+      assert.equal(replayCb.status, 200);
+      const replayHtml = await replayCb.text();
+      assert.ok(replayHtml.includes("STATE_INVALID_OR_REPLAYED"));
+
+      // 4. Denied access on GitHub -> ACCESS_DENIED
+      const deniedStart = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const deniedCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?error=access_denied&state=${encodeURIComponent(deniedStart.state)}`
+      );
+      assert.equal(deniedCb.status, 200);
+      const deniedHtml = await deniedCb.text();
+      assert.ok(deniedHtml.includes("ACCESS_DENIED"));
+
+      // 5. Login intent for UNLINKED account -> GITHUB_VERIFIED preloaded for registration
+      currentMockLogin = oauthHandle;
+      currentMockId = oauthGithubId;
+      const loginUnlinkedStart = await authService.getGithubAuthorizeUrl({
+        intent: "login",
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const loginUnlinkedCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_unlinked&state=${encodeURIComponent(loginUnlinkedStart.state)}`
+      );
+      assert.equal(loginUnlinkedCb.status, 200);
+      const loginUnlinkedHtml = await loginUnlinkedCb.text();
+      assert.ok(loginUnlinkedHtml.includes("GITHUB_VERIFIED"));
+      assert.ok(loginUnlinkedHtml.includes("login_unlinked"));
+
+      // 6. Tampered verification token on POST /api/auth/register -> rejected
+      const tamperedReg = await fetch(`${baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "Tamper Student",
+          rollNo: oauthRoll,
+          email: oauthEmail,
+          department: "CSE",
+          batch: "2024-2028",
+          password: studentPassword,
+          confirmPassword: studentPassword,
+          consentAccepted: true,
+          githubVerificationToken: "tampered.jwt.token",
+        }),
+      });
+      assert.equal(tamperedReg.status, 400);
+      const tamperedBody = await tamperedReg.json();
+      assert.equal(tamperedBody.code, "GITHUB_SESSION_EXPIRED");
+
+      // 7. Valid matching registration callback -> token issued -> register student succeeds!
+      const validStart = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        username: oauthHandle,
+        delivery: "redirect",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const validCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_ok&state=${encodeURIComponent(validStart.state)}`,
+        { redirect: "manual" }
+      );
+      assert.equal(validCb.status, 302);
+      const cbLoc = validCb.headers.get("location") || "";
+      assert.ok(cbLoc.includes("/register?step=github&verified=1"));
+      // Ensure NO token is leaked in URL
+      assert.ok(!cbLoc.includes("githubVerificationToken="));
+      const regCookies = extractCookieMap(validCb.headers);
+      assert.ok(regCookies.github_reg_session);
+
+      const finalReg = await fetch(`${baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `github_reg_session=${regCookies.github_reg_session}`,
+        },
+        body: JSON.stringify({
+          fullName: "E2E Verified Student",
+          rollNo: oauthRoll,
+          email: oauthEmail,
+          department: "CSE",
+          batch: "2024-2028",
+          password: studentPassword,
+          confirmPassword: studentPassword,
+          consentAccepted: true,
+        }),
+      });
+      assert.equal(finalReg.status, 201);
+      const finalBody = await finalReg.json();
+      createdStudentIds.push(finalBody.student.id);
+      const e2eBearer = finalBody.data?.token || finalBody.token;
+
+      // 8. Second student using same GitHub account -> ALREADY_LINKED
+      const dupStart = await authService.getGithubAuthorizeUrl({
+        intent: "register",
+        delivery: "popup",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const dupCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_dup&state=${encodeURIComponent(dupStart.state)}`
+      );
+      assert.equal(dupCb.status, 200);
+      const dupHtml = await dupCb.text();
+      assert.ok(dupHtml.includes("ALREADY_LINKED"));
+
+      // 9. Login intent for ALREADY LINKED student -> logs them in & redirects to /student/home
+      const linkedStart = await authService.getGithubAuthorizeUrl({
+        intent: "login",
+        delivery: "redirect",
+        callbackOrigin: baseUrl,
+        clientOrigin: baseUrl,
+      });
+      const linkedCb = await fetch(
+        `${baseUrl}/api/auth/github/callback?code=c_login&state=${encodeURIComponent(linkedStart.state)}`,
+        { redirect: "manual" }
+      );
+      assert.equal(linkedCb.status, 302);
+      assert.ok((linkedCb.headers.get("location") || "").includes("/student/home"));
+      const loginCookies = extractCookieMap(linkedCb.headers);
+      assert.ok(loginCookies.token);
+
+      // 10. Disconnect revokes verification cleanly while preserving unique githubId
+      const discRes = await fetch(`${baseUrl}/api/auth/disconnect`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${e2eBearer}` },
+      });
+      assert.equal(discRes.status, 200);
+      const reloaded = await Student.findById(finalBody.student.id).lean();
+      assert.equal(reloaded.githubVerified, false);
+      assert.equal(reloaded.githubId, oauthGithubId);
+    } finally {
+      await new Promise((r) => setTimeout(r, 400));
+      postMock.mock.restore();
+      getMock.mock.restore();
+      await Student.deleteMany({ rollNumber: oauthRoll });
+      await GithubAccount.deleteMany({ githubId: oauthGithubId });
+    }
   });
 });

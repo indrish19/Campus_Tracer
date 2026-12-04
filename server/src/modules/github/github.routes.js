@@ -3,10 +3,14 @@ import * as githubController from "./github.controller.js";
 import { authMiddleware } from "../../middleware/auth.middleware.js";
 import { authorizeRoles } from "../../middleware/role.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
+import { authRateLimiter } from "../../middleware/rateLimit.middleware.js";
 
 const router = Router();
 
-// Protect all GitHub account endpoints with authentication
+// Public rate-limited handle availability & GitHub existence check for student registration
+router.get("/check", authRateLimiter, githubController.checkHandle);
+
+// Protect remaining GitHub account endpoints with authentication
 router.use(authMiddleware);
 
 // GET /api/github/rate-limit - Live or cached GitHub API rate limit

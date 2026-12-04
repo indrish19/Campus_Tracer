@@ -10,6 +10,18 @@ import { env } from "../../config/env.js";
 // Bounded in-memory 5-minute cache for verified GitHub profiles
 const VERIFY_CACHE_TTL_MS = 5 * 60 * 1000;
 const verifyCache = new Map();
+const checkHandleCache = new Map();
+
+export function normalizeGithubHandle(raw = "") {
+  return String(raw || "")
+    .trim()
+    .replace(/^https?:\/\/(www\.)?github\.com\//i, "")
+    .replace(/^github\.com\//i, "")
+    .replace(/^@+/, "")
+    .split("/")[0]
+    .replace(/\s+/g, "")
+    .trim();
+}
 
 export class GitHubService {
   /**
@@ -270,6 +282,133 @@ export class GitHubService {
     });
 
     return result;
+  }
+
+  /**
+   * Public server-side check for GET /api/github/check?username=xyz
+   * Never returns mock data; checks real GitHub API (using server token when configured)
+   * and verifies whether the handle / numeric GitHub ID is already linked in MongoDB.
+   */
+  async checkPublicHandle(rawUsername) {
+    const clean = normalizeGithubHandle(rawUsername);
+    const usernameRegex = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
+
+    if (!clean || !usernameRegex.test(clean)) {
+      throw new ApiError(
+        400,
+        "Enter a valid GitHub handle (1-39 letters, numbers, or single hyphens) without URL prefix."
+      );
+    }
+
+    const lower = clean.toLowerCase();
+    const serverToken = env.GITHUB_SERVER_TOKEN || process.env.GITHUB_SERVER_TOKEN || "";
+    const headers = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "GitHub-Insight-Campus/1.0.0",
+      ...(serverToken ? { Authorization: `Bearer ${serverToken}` } : {}),
+    };
+
+    const cached = checkHandleCache.get(lower);
+    let profile = cached && cached.expiresAt > Date.now() ? cached.data : null;
+
+    if (!profile) {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await axios.get(
+            `https://api.github.com/users/${encodeURIComponent(clean)}`,
+            { headers, timeout: 6000 }
+          );
+          const u = res.data;
+          profile = {
+            exists: true,
+            id: String(u.id),
+            login: u.login,
+            name: u.name || u.login,
+            avatarUrl: u.avatar_url || "",
+            publicRepos: u.public_repos ?? 0,
+            followers: u.followers ?? 0,
+            createdAt: u.created_at || null,
+            bio: u.bio || "",
+          };
+          break;
+        } catch (err) {
+          lastErr = err;
+          const status = err.response?.status;
+          if (status === 404) {
+            return {
+              exists: false,
+              alreadyLinked: false,
+              login: clean,
+              message: "Handle not found on GitHub.",
+            };
+          }
+          if (status === 401) {
+            throw new ApiError(502, "Server GitHub API token is invalid or expired.");
+          }
+          if (status === 403 || status === 429) {
+            if (cached?.data) {
+              profile = cached.data;
+              break;
+            }
+            throw new ApiError(429, "GitHub is unreachable or rate limited. Try again.");
+          }
+          if (attempt === 0 && (!status || status >= 500)) {
+            await new Promise((r) => setTimeout(r, 250));
+            continue;
+          }
+        }
+      }
+
+      if (!profile) {
+        if (cached?.data) {
+          profile = cached.data;
+        } else {
+          throw new ApiError(
+            502,
+            `GitHub is unreachable or rate limited. Try again. (${lastErr?.message || "network error"})`
+          );
+        }
+      }
+
+      if (checkHandleCache.size >= 500) {
+        const oldest = checkHandleCache.keys().next().value;
+        if (oldest) checkHandleCache.delete(oldest);
+      }
+      checkHandleCache.set(lower, {
+        data: profile,
+        expiresAt: Date.now() + 2 * 60 * 1000,
+      });
+    }
+
+    const existingStudent = await Student.findOne({
+      $and: [
+        {
+          $or: [
+            { githubId: profile.id },
+            { githubUsername: profile.login.toLowerCase() },
+            { githubUsername: lower },
+          ],
+        },
+        { deletedAt: null },
+      ],
+    })
+      .select("_id rollNumber fullName")
+      .lean();
+
+    const existingAccount = !existingStudent
+      ? await GithubAccount.findOne({
+          $or: [{ githubId: profile.id }, { username: profile.login.toLowerCase() }],
+          isActive: true,
+        })
+          .select("_id studentId")
+          .lean()
+      : null;
+
+    return {
+      ...profile,
+      alreadyLinked: Boolean(existingStudent || existingAccount),
+    };
   }
 }
 
