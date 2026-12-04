@@ -47,8 +47,11 @@ export default function LoginPage({ session, setSession, sessionEnded }) {
   const [errorCode, setErrorCode] = useState('')
   const [error, setError] = useState(() => {
     const err = params.get('error')
+    if (err === 'github_oauth_unconfigured') {
+      return 'GitHub OAuth is not configured yet (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing or placeholder).'
+    }
     if (err === 'oauth_denied') return 'GitHub authorization was cancelled. Try again when ready.'
-    if (err === 'oauth_failed') return 'GitHub sign-in failed. Please try again.'
+    if (err === 'oauth_failed') return 'GitHub sign-in failed. Please verify the OAuth callback URL and try again.'
     if (err === 'suspended') return 'Your student account is suspended. Contact your administrator.'
     return ''
   })

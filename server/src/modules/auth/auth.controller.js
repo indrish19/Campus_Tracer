@@ -28,6 +28,21 @@ function resolveClientOrigin(req) {
  */
 export const githubAuth = asyncHandler(async (req, res) => {
   const mode = req.query.mode === "register" ? "register" : "login";
+  const clientBase = resolveClientOrigin(req);
+
+  if (
+    !env.GITHUB_CLIENT_ID ||
+    !env.GITHUB_CLIENT_SECRET ||
+    env.GITHUB_CLIENT_ID.startsWith("placeholder_") ||
+    env.GITHUB_CLIENT_SECRET.startsWith("placeholder_")
+  ) {
+    return res.redirect(
+      mode === "register"
+        ? `${clientBase}/register?step=2&oauthError=github_oauth_unconfigured`
+        : `${clientBase}/login?error=github_oauth_unconfigured`
+    );
+  }
+
   const { url, state, codeVerifier } = authService.getGithubAuthorizeUrl({
     mode,
     callbackOrigin: resolveRequestOrigin(req),
@@ -61,12 +76,27 @@ export const githubCallback = asyncHandler(async (req, res) => {
   const cookieVerifier = req.cookies?.github_code_verifier;
   const clientBase = resolveClientOrigin(req);
 
+  // Detect whether OAuth started from registration flow so errors stay on Step 2
+  let isRegisterMode = false;
+  try {
+    const rawState = String(state || cookieState || "");
+    const payloadB64 = rawState.split(".")[0];
+    if (payloadB64) {
+      const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+      isRegisterMode = parsed?.m === "register";
+    }
+  } catch (_) {}
+
   // Clear CSRF state and verifier cookies
   res.clearCookie("github_oauth_state");
   res.clearCookie("github_code_verifier");
 
   if (oauthError || !code) {
-    return res.redirect(`${clientBase}/login?error=oauth_denied`);
+    return res.redirect(
+      isRegisterMode
+        ? `${clientBase}/register?step=2&oauthError=oauth_denied`
+        : `${clientBase}/login?error=oauth_denied`
+    );
   }
 
   const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
@@ -80,7 +110,11 @@ export const githubCallback = asyncHandler(async (req, res) => {
       reqMeta
     );
   } catch (err) {
-    return res.redirect(`${clientBase}/login?error=oauth_failed`);
+    return res.redirect(
+      isRegisterMode
+        ? `${clientBase}/register?step=2&oauthError=oauth_failed`
+        : `${clientBase}/login?error=oauth_failed`
+    );
   }
 
   if (result.redirectError) {

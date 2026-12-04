@@ -118,6 +118,19 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
     assert.equal(typeof cfg.requireApproval, "boolean");
   });
 
+  await t.test("GET /api/auth/github handles placeholder credentials without redirecting to github.com 404", async () => {
+    const res = await fetch(`${baseUrl}/api/auth/github?mode=register`, {
+      redirect: "manual",
+    });
+    assert.equal(res.status, 302);
+    const loc = res.headers.get("location") || "";
+    if (!env.GITHUB_CLIENT_ID || env.GITHUB_CLIENT_ID.startsWith("placeholder_")) {
+      assert.ok(loc.includes("/register?step=2&oauthError=github_oauth_unconfigured"));
+    } else {
+      assert.ok(loc.startsWith("https://github.com/login/oauth/authorize"));
+    }
+  });
+
   await t.test("OAuth callback rejects tampered CSRF state", async () => {
     const res = await fetch(`${baseUrl}/api/auth/github/callback?code=fake&state=tampered.state`, {
       redirect: "manual",

@@ -99,6 +99,15 @@ export default function RegisterPage({ session, setSession }) {
     if (oauthErr === 'github_already_linked') {
       return 'This GitHub account is already linked to another registered student. Use a different GitHub account or sign in instead.'
     }
+    if (oauthErr === 'github_oauth_unconfigured') {
+      return 'GitHub OAuth App credentials are not configured yet on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET are still placeholders). Add your GitHub OAuth App Client ID and Secret in Vercel Environment Variables (and server/.env locally) and redeploy.'
+    }
+    if (oauthErr === 'oauth_denied') {
+      return 'GitHub authorization was cancelled. Click Connect GitHub Account to try again.'
+    }
+    if (oauthErr === 'oauth_failed') {
+      return 'GitHub verification failed (check that your GitHub OAuth App Authorization callback URL matches this domain + /api/auth/github/callback).'
+    }
     return ''
   })
 
