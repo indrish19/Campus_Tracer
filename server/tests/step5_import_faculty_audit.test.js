@@ -111,11 +111,14 @@ test("Step 5: CSV Import, Faculty Management, Audit Logs & Full Role Boundary Te
 
   t.after(async () => {
     await Student.deleteMany({
-      $or: [
-        { rollNumber: new RegExp(`^24CS`) },
-        { rollNumber: new RegExp(`^24EC`) },
-        { universityEmail: new RegExp(`campus\.edu$`) },
-      ],
+      universityEmail: {
+        $in: [
+          `student-alpha-${testSuffix}@campus.edu`,
+          `student-beta-${testSuffix}@campus.edu`,
+          `valid1-${testSuffix}@campus.edu`,
+          `valid2-${testSuffix}@campus.edu`,
+        ],
+      },
     });
     await Staff.deleteMany({
       username: new RegExp(`faculty_import_|faculty_step5_`),
