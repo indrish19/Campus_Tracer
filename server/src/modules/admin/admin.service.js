@@ -668,7 +668,13 @@ export class AdminService {
    * GitHub server verification, audit logging, and initial sync enqueue.
    */
   async registerStudent(data, adminUser, reqMeta = {}) {
-    // 1. Zod strict validation
+    const domainsSetting = await Setting.findOne({ key: "allowed_email_domains" }).lean();
+    const allowedDomains =
+      Array.isArray(domainsSetting?.value?.domains) && domainsSetting.value.domains.length > 0
+        ? domainsSetting.value.domains.map((d) => String(d).trim().toLowerCase()).filter(Boolean)
+        : env.ALLOWED_EMAIL_DOMAINS;
+
+    // 1. Zod validation (supports Zod v4 issues)
     const RegisterStudentSchema = z
       .object({
         rollNumber: z
@@ -677,11 +683,14 @@ export class AdminService {
           .toUpperCase()
           .refine(
             (val) => {
-              const regex = new RegExp(env.ROLL_NUMBER_REGEX || "^[0-9]{2}[A-Z]{2}[0-9]{3}$");
+              const regex = new RegExp(
+                env.ROLL_NUMBER_REGEX || "^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$",
+                "i"
+              );
               return regex.test(val);
             },
             {
-              message: `Roll number must match pattern (${env.ROLL_NUMBER_REGEX})`,
+              message: `Roll number must match institution format (e.g. 24341A05C3 or 24CS001)`,
             }
           ),
         fullName: z
@@ -697,10 +706,10 @@ export class AdminService {
           .refine(
             (val) => {
               const domain = val.split("@")[1];
-              return env.ALLOWED_EMAIL_DOMAINS.includes(domain);
+              return allowedDomains.includes(domain);
             },
             {
-              message: `Email domain must be one of: ${env.ALLOWED_EMAIL_DOMAINS.join(", ")}`,
+              message: `Email domain must be one of: ${allowedDomains.join(", ")}`,
             }
           ),
         department: z.enum(
@@ -729,8 +738,7 @@ export class AdminService {
         trackAllPublicRepos: z.boolean().optional().default(true),
         trackedRepositories: z.array(z.string()).optional().default([]),
         syncOnRegister: z.boolean().optional().default(true),
-      })
-      .strict();
+      });
 
     const parsed = RegisterStudentSchema.parse(data);
 

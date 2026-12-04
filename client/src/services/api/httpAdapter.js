@@ -76,8 +76,9 @@ async function request(path, { method = 'GET', body, query, _retried = false } =
   if (!response.ok) {
     let message = ''
     let code = ''
+    let data = null
     try {
-      const data = await response.json()
+      data = await response.json()
       message = data?.message || data?.error
       code = data?.code || ''
     } catch (_) { }
@@ -89,6 +90,8 @@ async function request(path, { method = 'GET', body, query, _retried = false } =
     const err = new Error(message)
     err.status = response.status
     if (code) err.code = code
+    if (data) err.cause = data
+    if (data?.errors) err.errors = data.errors
     throw err
   }
   return response.json()

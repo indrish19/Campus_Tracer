@@ -197,12 +197,15 @@ export default function RegisterStudentPage({ notify }) {
         navigate('/admin/students', { replace: true })
       }
     } catch (err) {
-      if (err.cause?.errors) {
+      const rawErrors = err.cause?.errors || err.errors
+      if (Array.isArray(rawErrors) && rawErrors.length > 0) {
         const fieldMap = {}
-        err.cause.errors.forEach((e) => {
-          fieldMap[e.path[0]] = e.message
+        rawErrors.forEach((e) => {
+          const field = Array.isArray(e?.path) ? e.path[0] : e?.field
+          if (field) fieldMap[field] = e.message || String(e)
         })
         setServerErrors(fieldMap)
+        setGlobalError(err.message || Object.values(fieldMap).join(' · ') || 'Validation failed.')
       } else {
         setGlobalError(err.message || 'Failed to register student. Please check the entered data.')
       }

@@ -200,7 +200,25 @@ export default function RegisterPage({ session, setSession }) {
 
   const strength = useMemo(() => passwordStrength(form.password), [form.password])
 
-  const validateStep1 = () => {
+  const hasAccountIdentity =
+    form.fullName.trim().length >= 2 &&
+    /^([0-9]{2}[0-9A-Z]{8}|[0-9]{2}[A-Z]{2}[0-9]{3})$/i.test(form.rollNo.trim().toUpperCase()) &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim().toLowerCase())
+
+  const validatePasswordFields = () => {
+    const errors = {}
+    if (form.password.length < 8) {
+      errors.password = ['Password must be at least 8 characters.']
+    } else if (!/[A-Z]/.test(form.password) || !/[a-z]/.test(form.password) || !/[0-9]/.test(form.password)) {
+      errors.password = ['Include at least 1 uppercase letter, 1 lowercase letter, and 1 number.']
+    }
+    if (form.confirmPassword !== form.password) {
+      errors.confirmPassword = ['Passwords do not match.']
+    }
+    return errors
+  }
+
+  const validateStep1 = ({ requirePassword = true } = {}) => {
     const errors = {}
     if (!form.fullName.trim() || form.fullName.trim().length < 2) {
       errors.fullName = ['Enter your full name (at least 2 characters).']
@@ -221,13 +239,8 @@ export default function RegisterPage({ session, setSession }) {
         `Email must end with ${authConfig.allowedEmailDomains.map((d) => `@${d}`).join(' or ')}.`,
       ]
     }
-    if (form.password.length < 8) {
-      errors.password = ['Password must be at least 8 characters.']
-    } else if (!/[A-Z]/.test(form.password) || !/[a-z]/.test(form.password) || !/[0-9]/.test(form.password)) {
-      errors.password = ['Include at least 1 uppercase letter, 1 lowercase letter, and 1 number.']
-    }
-    if (form.confirmPassword !== form.password) {
-      errors.confirmPassword = ['Passwords do not match.']
+    if (requirePassword) {
+      Object.assign(errors, validatePasswordFields())
     }
     setFieldErrors(errors)
     return Object.keys(errors).length === 0
@@ -237,7 +250,8 @@ export default function RegisterPage({ session, setSession }) {
     e.preventDefault()
     setFormError('')
     if (validateStep1()) {
-      setStep(2)
+      // If GitHub is already verified (e.g. from Login 'Continue with GitHub'), jump straight to Confirm
+      setStep(githubProfile && !githubError ? 3 : 2)
     }
   }
 
@@ -272,8 +286,14 @@ export default function RegisterPage({ session, setSession }) {
     setFormError('')
     setFieldErrors({})
 
-    if (!validateStep1()) {
+    if (!validateStep1({ requirePassword: false })) {
       setStep(1)
+      return
+    }
+    const pwErrors = validatePasswordFields()
+    if (Object.keys(pwErrors).length > 0) {
+      // Keep the user on Step 3 and validate password inline (never roll back to Step 1 after OAuth)
+      setFieldErrors(pwErrors)
       return
     }
     if (!githubProfile) {
@@ -515,6 +535,21 @@ export default function RegisterPage({ session, setSession }) {
                 {/* STEP 1: ACCOUNT */}
                 {step === 1 && (
                   <form onSubmit={handleNextFromStep1} className="flex flex-col gap-4" noValidate>
+                    {githubProfile && !githubError && (
+                      <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 font-medium">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          GitHub already verified as @{githubProfile.login || githubProfile.username}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setStep(2)}
+                          className="underline font-semibold hover:text-emerald-200 cursor-pointer shrink-0"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    )}
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="reg-fullname" className="text-xs uppercase font-bold tracking-wider text-text-muted">
                         Full Name
@@ -683,7 +718,7 @@ export default function RegisterPage({ session, setSession }) {
                     </div>
 
                     <Button variant="primary" size="md" type="submit" className="w-full py-3 mt-1" iconRight={ArrowRight}>
-                      Continue to Verify GitHub
+                      {githubProfile && !githubError ? 'Continue to Confirm' : 'Continue to Verify GitHub'}
                     </Button>
                   </form>
                 )}
@@ -708,6 +743,15 @@ export default function RegisterPage({ session, setSession }) {
                       onClearVerification={handleSwitchGithub}
                     />
 
+                    {githubProfile && !githubError && !hasAccountIdentity && (
+                      <div className="p-3 rounded-lg bg-accent-soft border border-accent/30 text-text text-xs flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-accent shrink-0" />
+                        <span>
+                          GitHub verified as <strong>@{githubProfile.login || githubProfile.username}</strong>! Complete your college details next to finish creating your account.
+                        </span>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between gap-3 pt-2">
                       <Button
                         variant="ghost"
@@ -723,10 +767,10 @@ export default function RegisterPage({ session, setSession }) {
                         size="md"
                         type="button"
                         disabled={!githubProfile || Boolean(githubError)}
-                        onClick={() => setStep(3)}
+                        onClick={() => setStep(hasAccountIdentity ? 3 : 1)}
                         iconRight={ArrowRight}
                       >
-                        Continue to Confirm
+                        {hasAccountIdentity ? 'Continue to Confirm' : 'Next: Enter Account Details'}
                       </Button>
                     </div>
                   </div>
@@ -776,6 +820,50 @@ export default function RegisterPage({ session, setSession }) {
                         </div>
                       </div>
                     </div>
+
+                    {(!form.password || fieldErrors.password || fieldErrors.confirmPassword) && (
+                      <div className="p-4 rounded-xl bg-surface-2/60 border border-border flex flex-col gap-3">
+                        <div className="text-xs font-semibold text-text">
+                          Confirm your Campus password to complete account creation
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="reg-step3-pw" className="text-[11px] uppercase font-bold text-text-muted">
+                              Password
+                            </label>
+                            <input
+                              id="reg-step3-pw"
+                              type="password"
+                              autoComplete="new-password"
+                              placeholder="Min 8 chars, A-Z, a-z, 0-9"
+                              value={form.password}
+                              onChange={(e) => setForm({ ...form, password: e.target.value })}
+                              className="w-full bg-surface border border-border rounded-[8px] text-text text-sm px-3 py-2 focus:outline-none focus:border-accent"
+                            />
+                            {fieldErrors.password && (
+                              <p className="text-xs text-rose-400">{fieldErrors.password[0]}</p>
+                            )}
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="reg-step3-cpw" className="text-[11px] uppercase font-bold text-text-muted">
+                              Confirm Password
+                            </label>
+                            <input
+                              id="reg-step3-cpw"
+                              type="password"
+                              autoComplete="new-password"
+                              placeholder="Re-enter password"
+                              value={form.confirmPassword}
+                              onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
+                              className="w-full bg-surface border border-border rounded-[8px] text-text text-sm px-3 py-2 focus:outline-none focus:border-accent"
+                            />
+                            {fieldErrors.confirmPassword && (
+                              <p className="text-xs text-rose-400">{fieldErrors.confirmPassword[0]}</p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <label className="flex items-start gap-3 p-3.5 rounded-xl bg-surface-2/50 border border-border cursor-pointer hover:border-accent/40 transition-colors">
                       <input

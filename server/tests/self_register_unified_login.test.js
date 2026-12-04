@@ -741,4 +741,62 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
       await GithubAccount.deleteMany({ githubId: oauthGithubId });
     }
   });
+
+  await t.test("Admin POST /api/admin/students surfaces Zod v4 field errors and accepts 24341A4231-style roll numbers", async () => {
+    const adminLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier: adminUsername, password: adminPassword }),
+    });
+    const adminBearer = (await adminLoginRes.json()).data?.token;
+    assert.ok(adminBearer);
+
+    const adminTestRoll = `24341A${stamp.slice(0, 4)}`;
+    const adminTestGh = `adm-${stamp}`;
+
+    try {
+      // Invalid batch must return the exact field message (not generic "Validation failed")
+      const badRes = await fetch(`${baseUrl}/api/admin/students`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminBearer}`,
+        },
+        body: JSON.stringify({
+          rollNumber: adminTestRoll,
+          fullName: "Nithin Test",
+          universityEmail: `${adminTestRoll.toLowerCase()}@gmrit.edu.in`,
+          department: "CSE",
+          batch: "2024", // invalid YYYY-YYYY format
+          githubUsername: adminTestGh,
+          syncOnRegister: false,
+        }),
+      });
+      assert.equal(badRes.status, 400);
+      const badBody = await badRes.json();
+      assert.ok(badBody.message.includes("YYYY-YYYY"));
+      assert.ok(Array.isArray(badBody.errors) && badBody.errors.length >= 1);
+
+      // Valid submission with 10-char institutional roll number succeeds
+      const okRes = await fetch(`${baseUrl}/api/admin/students`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminBearer}`,
+        },
+        body: JSON.stringify({
+          rollNumber: adminTestRoll,
+          fullName: "Nithin Test",
+          universityEmail: `${adminTestRoll.toLowerCase()}@gmrit.edu.in`,
+          department: "CSE",
+          batch: "2024-2028",
+          githubUsername: adminTestGh,
+          syncOnRegister: false,
+        }),
+      });
+      assert.equal(okRes.status, 201);
+    } finally {
+      await Student.deleteMany({ rollNumber: adminTestRoll });
+    }
+  });
 });

@@ -7,13 +7,15 @@ export const errorMiddleware = (err, req, res, next) => {
 
   if (!(error instanceof ApiError)) {
     const isZod = error.name === "ZodError";
+    const zodIssues = isZod ? error.issues || error.errors || [] : [];
     const statusCode =
       error.statusCode ||
       (error.name === "ValidationError" || isZod ? 400 : 500);
     const message = isZod
-      ? error.errors?.map((e) => e.message).join(", ") || "Validation failed"
+      ? zodIssues.map((e) => e.message).filter(Boolean).join(", ") || "Validation failed"
       : error.message || "Internal Server Error";
-    error = new ApiError(statusCode, message, error.errors || [], err.stack);
+    const errList = zodIssues.length > 0 ? zodIssues : error.errors || [];
+    error = new ApiError(statusCode, message, errList, err.stack);
   }
 
   logger.error(error.message, {

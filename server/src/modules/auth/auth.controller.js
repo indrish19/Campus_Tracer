@@ -8,23 +8,25 @@ const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 function resolveRequestOrigin(req) {
-  if (process.env.VERCEL && req.get("host")) {
+  const host = req.get("x-forwarded-host") || req.get("host");
+  if (process.env.VERCEL && host) {
     const proto = req.get("x-forwarded-proto") || req.protocol || "https";
-    return `${proto}://${req.get("host")}`;
+    return `${proto}://${host}`;
   }
   return env.CLIENT_URL.replace(/:\d+$/, ":5000");
 }
 
 function resolveClientOrigin(req) {
-  if (process.env.VERCEL && req.get("host")) {
+  const host = req.get("x-forwarded-host") || req.get("host");
+  if (process.env.VERCEL && host) {
     const proto = req.get("x-forwarded-proto") || req.protocol || "https";
-    return `${proto}://${req.get("host")}`;
+    return `${proto}://${host}`;
   }
   return (env.FRONTEND_ORIGIN || env.CLIENT_URL).replace(/\/+$/, "");
 }
 
 function resolveCookieOptions(req, maxAge) {
-  const reqHost = String(req.get("host") || "").toLowerCase();
+  const reqHost = String(req.get("x-forwarded-host") || req.get("host") || "").toLowerCase();
   let frontHost = "";
   try {
     frontHost = new URL(env.FRONTEND_ORIGIN || env.CLIENT_URL).host.toLowerCase();
