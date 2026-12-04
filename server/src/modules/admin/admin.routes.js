@@ -129,4 +129,56 @@ router.post(
   adminController.registerStudent
 );
 
+// POST /api/admin/students/bulk-action - Bulk actions (Admin only)
+router.post(
+  "/students/bulk-action",
+  authorizeRoles("admin"),
+  adminController.bulkStudentAction
+);
+
+// PATCH /api/admin/students/:id/approve - Approve pending student (Admin only)
+router.patch(
+  "/students/:id/approve",
+  authorizeRoles("admin"),
+  adminController.approveStudent
+);
+
+// POST /api/admin/students/:id/notes - Add faculty note (Staff)
+router.post(
+  "/students/:id/notes",
+  authorizeRoles("faculty", "coordinator", "admin"),
+  adminController.addStudentNote
+);
+
+// GET /api/admin/alerts - Inactivity & failed-sync alerts (Staff)
+router.get(
+  "/alerts",
+  authorizeRoles("faculty", "coordinator", "admin"),
+  adminController.getAlerts
+);
+
+// Sync Manager endpoints (Admin / Faculty)
+router.get(
+  "/sync/overview",
+  authorizeRoles("faculty", "coordinator", "admin"),
+  adminController.getSyncOverview
+);
+router.post(
+  "/sync/retry-failed",
+  authorizeRoles("admin"),
+  adminController.retryFailedSyncs
+);
+
+// Platform Settings endpoints (Admin only)
+router.get(
+  "/settings",
+  authorizeRoles("admin"),
+  adminController.getSettings
+);
+router.patch(
+  "/settings",
+  authorizeRoles("admin"),
+  adminController.updateSettings
+);
+
 export default router;

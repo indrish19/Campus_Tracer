@@ -28,6 +28,7 @@ import notificationRoutes from "./modules/notifications/notifications.routes.js"
 import adminRoutes from "./modules/admin/admin.routes.js";
 import * as adminController from "./modules/admin/admin.controller.js";
 import { analyticsService } from "./modules/analytics/analytics.service.js";
+import { studentsService } from "./modules/students/students.service.js";
 import { Student } from "./models/Student.js";
 import { Commit } from "./models/Commit.js";
 import reportRoutes from "./modules/reports/reports.routes.js";
@@ -157,8 +158,11 @@ app.post("/api/v1/sync/refresh", authMiddleware, githubController.triggerSync);
 // Unified Dashboard (Student sees personal real telemetry; Faculty/Admin sees department overview)
 const dashboardHandler = asyncHandler(async (req, res, next) => {
   if (req.user.role === "student") {
+    if (req.user.status === "pending") {
+      throw new ApiError(403, "Your account is awaiting department administrator approval.");
+    }
     const studentId = req.user._id || req.user.id;
-    const [overview, heatmap, languages, student, commits] = await Promise.all([
+    const [overview, heatmap, languages, student, commits, personalMetrics] = await Promise.all([
       analyticsService.getOverview(studentId),
       analyticsService.getHeatmap(studentId),
       analyticsService.getLanguages(studentId),
@@ -168,21 +172,39 @@ const dashboardHandler = asyncHandler(async (req, res, next) => {
         .sort({ committedDate: -1 })
         .limit(10)
         .lean(),
+      studentsService.getMyDashboard(studentId),
     ]);
 
     return new ApiResponse(200, "Student dashboard retrieved successfully", {
       studentId,
       student,
+      rank: personalMetrics.rank,
+      totalStudents: personalMetrics.totalStudents,
+      score: personalMetrics.score,
+      weeklyCommits: personalMetrics.weeklyCommits,
+      weeklyGoal: personalMetrics.weeklyGoal,
+      weeklyGoalPercent: personalMetrics.weeklyGoalPercent,
+      onboardingCompleted: personalMetrics.onboardingCompleted,
+      showOnLeaderboard: personalMetrics.showOnLeaderboard,
       summary: {
         commits: overview.totalCommits,
         repositories: overview.totalRepositories,
+        pullRequests: personalMetrics.pullRequests,
+        issues: personalMetrics.issues,
+        reviews: personalMetrics.reviews,
         streak: overview.streak,
         activeDays: overview.activeDays,
         languages: overview.languagesCount,
+        rank: personalMetrics.rank,
+        totalStudents: personalMetrics.totalStudents,
+        score: personalMetrics.score,
       },
       metrics: {
         totalCommits: overview.totalCommits,
         totalRepositories: overview.totalRepositories,
+        totalPullRequests: personalMetrics.pullRequests,
+        totalIssues: personalMetrics.issues,
+        totalReviews: personalMetrics.reviews,
         currentStreak: overview.streak,
         longestStreak: overview.longestStreak,
         activeDays: overview.activeDays,
@@ -191,6 +213,9 @@ const dashboardHandler = asyncHandler(async (req, res, next) => {
       longestStreak: overview.longestStreak,
       totalCommits: overview.totalCommits,
       totalRepositories: overview.totalRepositories,
+      pullRequests: personalMetrics.pullRequests,
+      issues: personalMetrics.issues,
+      reviews: personalMetrics.reviews,
       activeDays: overview.activeDays,
       heatmap,
       languages,
@@ -208,6 +233,14 @@ app.get("/api/v1/dashboard", authMiddleware, dashboardHandler);
 
 app.use("/api/students", studentRoutes);
 app.use("/api/v1/students", studentRoutes);
+app.use("/api/me", (req, res, next) => {
+  req.url = `/me${req.url === "/" ? "" : req.url}`;
+  return studentRoutes(req, res, next);
+});
+app.use("/api/v1/me", (req, res, next) => {
+  req.url = `/me${req.url === "/" ? "" : req.url}`;
+  return studentRoutes(req, res, next);
+});
 app.use("/api/github", githubRoutes);
 app.use("/api/v1/github", githubRoutes);
 app.use("/api/repositories", repositoryRoutes);

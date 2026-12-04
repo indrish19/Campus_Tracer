@@ -43,7 +43,7 @@ export class RankingsService {
 
     const students = await Student.find(studentQuery)
       .select(
-        "_id fullName name rollNumber universityEmail email githubUsername department batch section avatarUrl avatar activityScore totalContributions lastSyncedAt syncStatus"
+        "_id fullName name rollNumber universityEmail email githubUsername department batch section avatarUrl avatar activityScore totalContributions lastSyncedAt syncStatus showOnLeaderboard"
       )
       .lean();
 
@@ -294,13 +294,57 @@ export class RankingsService {
       iconColor: idx === 0 ? "text-[#fbbf24]" : idx === 1 ? "text-white" : "text-[#fb7185]",
     }));
 
-    // Pagination
+    // Pagination & student anonymised view
+    const isStudentViewer = requester?.role === "student";
+    const requesterId = requester?._id ? String(requester._id) : null;
+    const myRawRanking = requesterId
+      ? allRanked.find((entry) => String(entry._id) === requesterId) || null
+      : null;
+
+    const sanitizeForStudent = (entry) => {
+      const isSelf = requesterId && String(entry._id) === requesterId;
+      const sourceStudent = students.find((st) => String(st._id) === String(entry._id));
+      const optedIn = sourceStudent?.showOnLeaderboard !== false;
+      if (isSelf || optedIn) {
+        return {
+          ...entry,
+          universityEmail: "",
+          isSelf,
+          isAnonymized: false,
+        };
+      }
+      return {
+        ...entry,
+        fullName: `Anonymous Coder #${entry.rank}`,
+        name: `Anonymous Coder #${entry.rank}`,
+        rollNumber: "••••••",
+        universityEmail: "",
+        githubUsername: "private",
+        avatarUrl: "",
+        isSelf: false,
+        isAnonymized: true,
+      };
+    };
+
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
     const totalCount = allRanked.length;
     const totalPages = Math.ceil(totalCount / limitNum) || 1;
     const startIndex = (pageNum - 1) * limitNum;
-    const paginatedList = allRanked.slice(startIndex, startIndex + limitNum);
+
+    let visibleList;
+    if (isStudentViewer) {
+      const topTen = allRanked.slice(0, 10).map(sanitizeForStudent);
+      const hasSelfInTopTen = topTen.some((e) => e.isSelf);
+      if (!hasSelfInTopTen && myRawRanking) {
+        topTen.push(sanitizeForStudent(myRawRanking));
+      }
+      visibleList = topTen;
+    } else {
+      visibleList = allRanked.slice(startIndex, startIndex + limitNum);
+    }
+
+    const visiblePodium = isStudentViewer ? podium.map(sanitizeForStudent) : podium;
 
     // Filter dropdown lists
     const [departments, batches] = await Promise.all([
@@ -309,17 +353,21 @@ export class RankingsService {
     ]);
 
     return {
-      podium,
-      rankings: paginatedList,
-      items: paginatedList,
+      podium: visiblePodium,
+      rankings: visibleList,
+      items: visibleList,
+      myRanking: myRawRanking
+        ? { ...myRawRanking, totalRanked: totalCount, isSelf: true }
+        : null,
+      totalRanked: totalCount,
       scoringWeights: weights,
       pagination: {
         page: pageNum,
-        limit: limitNum,
-        totalCount,
-        totalPages,
-        hasNextPage: pageNum < totalPages,
-        hasPrevPage: pageNum > 1,
+        limit: isStudentViewer ? visibleList.length || 10 : limitNum,
+        totalCount: isStudentViewer ? visibleList.length : totalCount,
+        totalPages: isStudentViewer ? 1 : totalPages,
+        hasNextPage: !isStudentViewer && pageNum < totalPages,
+        hasPrevPage: !isStudentViewer && pageNum > 1,
       },
       filters: {
         department: department || "all",

@@ -4,6 +4,7 @@ import { authMiddleware } from "../../middleware/auth.middleware.js";
 import {
   authorizeRoles,
   enforceSelfOrPrivileged,
+  enforceMeOnly,
 } from "../../middleware/role.middleware.js";
 
 const router = Router();
@@ -17,6 +18,15 @@ router.get(
   authorizeRoles("admin", "faculty", "coordinator"),
   studentsController.getStudents
 );
+
+// Personal /me/* endpoints (strictly isolated to authenticated student's own record)
+router.get("/me/dashboard", enforceMeOnly, studentsController.getMyDashboard);
+router.get("/me/activity", enforceMeOnly, studentsController.getStudentActivity);
+router.get("/me/achievements", enforceMeOnly, studentsController.getMyAchievements);
+router.patch("/me/preferences", enforceMeOnly, studentsController.updateMyPreferences);
+router.get("/me/passport", enforceMeOnly, studentsController.getDataPassport);
+router.get("/me/export-data", enforceMeOnly, studentsController.exportData);
+router.delete("/me/account", enforceMeOnly, studentsController.deleteMyAccount);
 
 // Privacy Data Passport: Current student's telemetry & visibility report
 router.get("/passport", studentsController.getDataPassport);

@@ -182,3 +182,49 @@ export const importStudents = asyncHandler(async (req, res) => {
   );
   return new ApiResponse(200, "CSV bulk import processed successfully", report).send(res);
 });
+
+export const approveStudent = asyncHandler(async (req, res) => {
+  const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+  const student = await adminService.approveStudent(req.params.id, req.user, reqMeta);
+  return new ApiResponse(200, "Student approved successfully", student).send(res);
+});
+
+export const bulkStudentAction = asyncHandler(async (req, res) => {
+  const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+  const result = await adminService.bulkStudentAction(req.body, req.user, reqMeta);
+  return new ApiResponse(200, "Bulk action completed", result).send(res);
+});
+
+export const addStudentNote = asyncHandler(async (req, res) => {
+  const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+  const notes = await adminService.addStudentNote(req.params.id, req.body?.note, req.user, reqMeta);
+  return new ApiResponse(201, "Faculty note added", notes).send(res);
+});
+
+export const getSettings = asyncHandler(async (req, res) => {
+  const settings = await adminService.getSettings();
+  return new ApiResponse(200, "Settings retrieved successfully", settings).send(res);
+});
+
+export const updateSettings = asyncHandler(async (req, res) => {
+  const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+  const updated = await adminService.updateSettings(req.body, req.user, reqMeta);
+  return new ApiResponse(200, "Settings updated successfully", updated).send(res);
+});
+
+export const getAlerts = asyncHandler(async (req, res) => {
+  const { department, days } = req.query;
+  const alerts = await adminService.getAlerts({ department, days });
+  return new ApiResponse(200, "Alerts retrieved successfully", alerts).send(res);
+});
+
+export const getSyncOverview = asyncHandler(async (req, res) => {
+  const overview = await adminService.getSyncOverview();
+  return new ApiResponse(200, "Sync manager telemetry retrieved", overview).send(res);
+});
+
+export const retryFailedSyncs = asyncHandler(async (req, res) => {
+  const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+  const result = await adminService.retryFailedSyncs(req.user, reqMeta);
+  return new ApiResponse(200, "Failed syncs queued for retry", result).send(res);
+});

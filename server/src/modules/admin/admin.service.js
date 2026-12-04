@@ -14,6 +14,7 @@ import { Review } from "../../models/Review.js";
 import { ActivityEvent } from "../../models/ActivityEvent.js";
 import { Setting } from "../../models/Setting.js";
 import { SyncRun } from "../../models/SyncRun.js";
+import { Technology } from "../../models/Technology.js";
 import { rateLimitManager } from "../../services/rateLimitManager.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { githubService } from "../github/github.service.js";
@@ -367,11 +368,19 @@ export class AdminService {
       if (status === "active") {
         query.status = "active";
         query.isDeleted = { $ne: true };
+        query.deletedAt = null;
+      } else if (status === "pending") {
+        query.status = "pending";
+        query.isDeleted = { $ne: true };
+        query.deletedAt = null;
+      } else if (status === "suspended") {
+        query.$or = [{ status: "suspended" }, { status: "inactive" }, { isActive: false }];
       } else if (status === "inactive") {
-        query.$or = [{ status: "inactive" }, { isDeleted: true }];
+        query.$or = [{ status: "inactive" }, { status: "suspended" }, { isDeleted: true }];
       }
     } else {
       query.isDeleted = { $ne: true };
+      query.deletedAt = null;
     }
 
     if (search && search.trim()) {
@@ -859,14 +868,438 @@ export class AdminService {
   }
 
   /**
-   * Retrieves single student details by ID
+   * Retrieves rich single student details for Admin Profile Drawer
    */
   async getStudentById(id) {
     const student = await Student.findById(id).lean();
     if (!student) {
       throw new ApiError(404, "Student not found");
     }
-    return student;
+
+    const [
+      repositories,
+      recentCommits,
+      recentPRs,
+      recentIssues,
+      contributions,
+      technologies,
+      reviewsCount,
+      scoringSetting,
+    ] = await Promise.all([
+      Repository.find({ studentId: student._id }).sort({ pushedAt: -1, stargazersCount: -1 }).lean(),
+      Commit.find({ studentId: student._id }).sort({ committedDate: -1 }).limit(15).populate("repositoryId", "name fullName").lean(),
+      PullRequest.find({ student: student._id }).sort({ createdAt: -1 }).limit(10).lean(),
+      Issue.find({ student: student._id }).sort({ createdAt: -1 }).limit(10).lean(),
+      Contribution.find({ studentId: student._id }).sort({ date: -1 }).limit(90).lean(),
+      Technology.find({ studentId: student._id }).sort({ percentage: -1 }).lean(),
+      Review.countDocuments({ reviewer: student._id }),
+      Setting.findOne({ key: "scoring_weights" }).lean(),
+    ]);
+
+    const weights = scoringSetting?.value || {
+      commits: 30,
+      pullRequests: 20,
+      issues: 10,
+      codeReviews: 15,
+      repositories: 15,
+      activeDays: 10,
+    };
+
+    const totalCommits = await Commit.countDocuments({ studentId: student._id });
+    const totalPRs = await PullRequest.countDocuments({ student: student._id });
+    const totalIssues = await Issue.countDocuments({ student: student._id });
+    const activeDays = contributions.filter((c) => c.totalContributions > 0).length;
+
+    const scoreBreakdown = {
+      commits: Math.round(totalCommits * ((weights.commits || 30) / 10)),
+      pullRequests: Math.round(totalPRs * ((weights.pullRequests || 20) / 5)),
+      issues: Math.round(totalIssues * ((weights.issues || 10) / 5)),
+      codeReviews: Math.round(reviewsCount * ((weights.codeReviews || 15) / 5)),
+      repositories: Math.round(repositories.length * ((weights.repositories || 15) / 5)),
+      activeDays: Math.round(activeDays * ((weights.activeDays || 10) / 5)),
+      total: student.activityScore || 0,
+      weights,
+    };
+
+    return {
+      ...student,
+      repositories,
+      commits: recentCommits,
+      pullRequests: recentPRs,
+      issues: recentIssues,
+      contributions: [...contributions].reverse(),
+      technologies,
+      counts: {
+        repositories: repositories.length,
+        commits: totalCommits,
+        pullRequests: totalPRs,
+        issues: totalIssues,
+        reviews: reviewsCount,
+        activeDays,
+      },
+      scoreBreakdown,
+      facultyNotes: student.facultyNotes || [],
+    };
+  }
+
+  /**
+   * Approves a pending self-registered student and starts sync
+   */
+  async approveStudent(studentId, adminUser, reqMeta = {}) {
+    const student = await Student.findById(studentId);
+    if (!student || student.deletedAt) {
+      throw new ApiError(404, "Student not found");
+    }
+    student.status = "active";
+    student.isActive = true;
+    await student.save();
+
+    dispatchInitialSync(student._id, { mode: "initial" }).catch((err) =>
+      logger.warn(`Approve sync dispatch notice: ${err.message}`)
+    );
+
+    try {
+      await AuditLog.create({
+        actorId: adminUser._id,
+        actorRole: adminUser.role,
+        action: "STUDENT_APPROVED",
+        targetType: "Student",
+        targetId: student._id.toString(),
+        details: { rollNumber: student.rollNumber, githubUsername: student.githubUsername },
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    return student.toJSON();
+  }
+
+  /**
+   * Bulk admin actions on selected student IDs: suspend, reactivate, approve, sync, remove
+   */
+  async bulkStudentAction({ ids = [], action }, adminUser, reqMeta = {}) {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      throw new ApiError(400, "Select at least one student.");
+    }
+    const validActions = ["suspend", "reactivate", "approve", "sync", "remove"];
+    if (!validActions.includes(action)) {
+      throw new ApiError(400, `Unsupported bulk action: ${action}`);
+    }
+
+    let affected = 0;
+    if (action === "suspend") {
+      const res = await Student.updateMany(
+        { _id: { $in: ids }, deletedAt: null },
+        { $set: { status: "suspended", isActive: false } }
+      );
+      affected = res.modifiedCount || 0;
+    } else if (action === "reactivate" || action === "approve") {
+      const res = await Student.updateMany(
+        { _id: { $in: ids }, deletedAt: null },
+        { $set: { status: "active", isActive: true } }
+      );
+      affected = res.modifiedCount || 0;
+    } else if (action === "remove") {
+      const res = await Student.updateMany(
+        { _id: { $in: ids } },
+        { $set: { status: "inactive", isActive: false, isDeleted: true, deletedAt: new Date() } }
+      );
+      affected = res.modifiedCount || 0;
+    } else if (action === "sync") {
+      for (const id of ids.slice(0, 20)) {
+        await dispatchInitialSync(id, { mode: "manual" }).catch(() => {});
+        affected++;
+      }
+    }
+
+    try {
+      await AuditLog.create({
+        actorId: adminUser._id,
+        actorRole: adminUser.role,
+        action: `STUDENT_BULK_${action.toUpperCase()}`,
+        targetType: "Student",
+        targetId: "bulk",
+        details: { idsCount: ids.length, affected, action },
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    return { action, requested: ids.length, affected };
+  }
+
+  /**
+   * Adds a faculty mentor note onto a student's profile
+   */
+  async addStudentNote(studentId, noteText, staffUser, reqMeta = {}) {
+    const cleanNote = String(noteText || "").trim();
+    if (!cleanNote) {
+      throw new ApiError(400, "Note text cannot be empty.");
+    }
+    const student = await Student.findById(studentId);
+    if (!student || student.deletedAt) {
+      throw new ApiError(404, "Student not found.");
+    }
+
+    student.facultyNotes = student.facultyNotes || [];
+    student.facultyNotes.unshift({
+      authorId: staffUser._id,
+      authorName: staffUser.name || staffUser.username || "Faculty",
+      note: cleanNote.slice(0, 1000),
+      createdAt: new Date(),
+    });
+    await student.save();
+
+    try {
+      await AuditLog.create({
+        actorId: staffUser._id,
+        actorRole: staffUser.role,
+        action: "STUDENT_FACULTY_NOTE_ADDED",
+        targetType: "Student",
+        targetId: student._id.toString(),
+        details: { noteLength: cleanNote.length },
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    return student.facultyNotes;
+  }
+
+  /**
+   * Returns all administrative platform settings
+   */
+  async getSettings() {
+    const docs = await Setting.find({}).lean();
+    const map = {};
+    for (const doc of docs) map[doc.key] = doc.value;
+
+    return {
+      scoringWeights: map.scoring_weights || {
+        commits: 30,
+        pullRequests: 20,
+        issues: 10,
+        codeReviews: 15,
+        repositories: 15,
+        activeDays: 10,
+      },
+      requireApproval: Boolean(map.require_approval?.enabled),
+      allowedEmailDomains:
+        Array.isArray(map.allowed_email_domains?.domains) && map.allowed_email_domains.domains.length > 0
+          ? map.allowed_email_domains.domains
+          : env.ALLOWED_EMAIL_DOMAINS,
+      syncConfiguration: map.sync_configuration || {
+        syncIntervalMinutes: 60,
+        trackAllPublicReposDefault: true,
+        maxTrackedReposPerStudent: 50,
+        autoSyncNewRegistrations: true,
+      },
+      inactivityRule: map.inactivity_rule || { days: 14 },
+    };
+  }
+
+  /**
+   * Updates administrative platform settings with validation & audit logging
+   */
+  async updateSettings(payload, adminUser, reqMeta = {}) {
+    const updates = [];
+
+    if (payload.scoringWeights) {
+      const WeightSchema = z.object({
+        commits: z.coerce.number().min(0).max(100),
+        pullRequests: z.coerce.number().min(0).max(100),
+        issues: z.coerce.number().min(0).max(100),
+        codeReviews: z.coerce.number().min(0).max(100),
+        repositories: z.coerce.number().min(0).max(100),
+        activeDays: z.coerce.number().min(0).max(100),
+      });
+      const parsedWeights = WeightSchema.parse(payload.scoringWeights);
+      updates.push(
+        Setting.findOneAndUpdate(
+          { key: "scoring_weights" },
+          { $set: { value: parsedWeights, updatedBy: adminUser._id, updatedAt: new Date() } },
+          { upsert: true }
+        )
+      );
+    }
+
+    if (payload.requireApproval !== undefined) {
+      updates.push(
+        Setting.findOneAndUpdate(
+          { key: "require_approval" },
+          { $set: { value: { enabled: Boolean(payload.requireApproval) }, updatedBy: adminUser._id, updatedAt: new Date() } },
+          { upsert: true }
+        )
+      );
+    }
+
+    if (payload.allowedEmailDomains !== undefined) {
+      const rawList = Array.isArray(payload.allowedEmailDomains)
+        ? payload.allowedEmailDomains
+        : String(payload.allowedEmailDomains).split(",");
+      const domains = rawList
+        .map((d) => String(d).trim().toLowerCase().replace(/^@/, ""))
+        .filter(Boolean);
+      if (domains.length === 0) {
+        throw new ApiError(400, "At least one allowed email domain is required.");
+      }
+      updates.push(
+        Setting.findOneAndUpdate(
+          { key: "allowed_email_domains" },
+          { $set: { value: { domains }, updatedBy: adminUser._id, updatedAt: new Date() } },
+          { upsert: true }
+        )
+      );
+    }
+
+    if (payload.syncIntervalMinutes !== undefined || payload.syncConfiguration) {
+      const existingSync = (await Setting.findOne({ key: "sync_configuration" }).lean())?.value || {};
+      const nextInterval = Math.min(1440, Math.max(15, parseInt(payload.syncIntervalMinutes ?? payload.syncConfiguration?.syncIntervalMinutes ?? existingSync.syncIntervalMinutes ?? 60, 10) || 60));
+      const nextSyncConfig = {
+        ...existingSync,
+        ...(payload.syncConfiguration || {}),
+        syncIntervalMinutes: nextInterval,
+      };
+      updates.push(
+        Setting.findOneAndUpdate(
+          { key: "sync_configuration" },
+          { $set: { value: nextSyncConfig, updatedBy: adminUser._id, updatedAt: new Date() } },
+          { upsert: true }
+        )
+      );
+    }
+
+    if (payload.inactivityDays !== undefined || payload.inactivityRule?.days !== undefined) {
+      const days = Math.min(180, Math.max(1, parseInt(payload.inactivityDays ?? payload.inactivityRule?.days ?? 14, 10) || 14));
+      updates.push(
+        Setting.findOneAndUpdate(
+          { key: "inactivity_rule" },
+          { $set: { value: { days }, updatedBy: adminUser._id, updatedAt: new Date() } },
+          { upsert: true }
+        )
+      );
+    }
+
+    await Promise.all(updates);
+
+    try {
+      await AuditLog.create({
+        actorId: adminUser._id,
+        actorRole: adminUser.role,
+        action: "ADMIN_SETTINGS_UPDATED",
+        targetType: "Setting",
+        targetId: "platform",
+        details: { updatedKeys: Object.keys(payload || {}) },
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    return this.getSettings();
+  }
+
+  /**
+   * Returns inactivity rules, at-risk students, failed syncs, and pending approvals
+   */
+  async getAlerts({ department = "all", days } = {}) {
+    const ruleDoc = await Setting.findOne({ key: "inactivity_rule" }).lean();
+    const thresholdDays = days ? Math.max(1, parseInt(days, 10) || 14) : ruleDoc?.value?.days || 14;
+
+    const [inactiveResult, failedSyncs, pendingStudents] = await Promise.all([
+      this.getInactiveStudents({ department, days: thresholdDays, page: 1, limit: 50 }),
+      Student.find({
+        ...(department && department !== "all" ? { department } : {}),
+        deletedAt: null,
+        syncStatus: "failed",
+      })
+        .select("fullName name rollNumber department batch githubUsername lastSyncedAt syncStatus")
+        .lean(),
+      Student.find({
+        ...(department && department !== "all" ? { department } : {}),
+        deletedAt: null,
+        status: "pending",
+      })
+        .select("fullName name rollNumber universityEmail department batch githubUsername registeredAt")
+        .sort({ registeredAt: -1 })
+        .lean(),
+    ]);
+
+    return {
+      thresholdDays,
+      inactiveStudents: inactiveResult.inactiveStudents,
+      inactiveCount: inactiveResult.totalInactiveCount,
+      failedSyncs,
+      pendingApprovals: pendingStudents,
+    };
+  }
+
+  /**
+   * Returns Sync Manager telemetry: quota, status counts, per-student sync states, recent runs
+   */
+  async getSyncOverview() {
+    const [rateLimit, students, recentRuns, statusGroups] = await Promise.all([
+      rateLimitManager.getLatestStatus(),
+      Student.find({ deletedAt: null })
+        .select("fullName name rollNumber department batch githubUsername syncStatus lastSyncedAt publicRepoCount activityScore")
+        .sort({ lastSyncedAt: -1 })
+        .limit(100)
+        .lean(),
+      SyncRun.find({})
+        .sort({ startedAt: -1 })
+        .limit(20)
+        .populate("student", "fullName rollNumber githubUsername department")
+        .lean(),
+      Student.aggregate([
+        { $match: { deletedAt: null } },
+        { $group: { _id: "$syncStatus", count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const statusCounts = { synced: 0, in_progress: 0, pending: 0, failed: 0 };
+    statusGroups.forEach((g) => {
+      if (g._id) statusCounts[g._id] = g.count;
+    });
+
+    return {
+      rateLimit,
+      statusCounts,
+      students,
+      recentRuns,
+    };
+  }
+
+  /**
+   * Retries all failed or pending student syncs
+   */
+  async retryFailedSyncs(adminUser, reqMeta = {}) {
+    const candidates = await Student.find({
+      deletedAt: null,
+      status: "active",
+      syncStatus: { $in: ["failed", "pending"] },
+    })
+      .select("_id rollNumber githubUsername")
+      .limit(15)
+      .lean();
+
+    for (const s of candidates) {
+      await Student.findByIdAndUpdate(s._id, { $set: { syncStatus: "in_progress" } });
+      await dispatchInitialSync(s._id, { mode: "manual" }).catch(() => {});
+    }
+
+    try {
+      await AuditLog.create({
+        actorId: adminUser._id,
+        actorRole: adminUser.role,
+        action: "ADMIN_SYNC_RETRY_FAILED",
+        targetType: "Sync",
+        targetId: "batch",
+        details: { retriedCount: candidates.length },
+        ipAddress: reqMeta.ip || "",
+        userAgent: reqMeta.userAgent || "",
+      });
+    } catch (_) {}
+
+    return { retriedCount: candidates.length };
   }
 
   /**

@@ -6,6 +6,9 @@ import { Commit } from "../../models/Commit.js";
 import { Contribution } from "../../models/Contribution.js";
 import { Technology } from "../../models/Technology.js";
 import { Project } from "../../models/Project.js";
+import { PullRequest } from "../../models/PullRequest.js";
+import { Issue } from "../../models/Issue.js";
+import { Review } from "../../models/Review.js";
 import { AuditLog } from "../../models/AuditLog.js";
 import { ApiError } from "../../utils/ApiError.js";
 
@@ -450,6 +453,213 @@ export class StudentsService {
         repositories: deletedRepos.deletedCount,
       },
     };
+  }
+
+  /**
+   * Computes student's personal dashboard KPIs, rank (#X of N), and weekly goal progress
+   */
+  async getMyDashboard(studentId) {
+    const student = await Student.findById(studentId).lean();
+    if (!student || student.deletedAt) {
+      throw new ApiError(404, "Student not found");
+    }
+
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const [
+      totalCommits,
+      totalPRs,
+      totalIssues,
+      totalReviews,
+      totalRepos,
+      weeklyCommits,
+      allScores,
+    ] = await Promise.all([
+      Commit.countDocuments({ studentId }),
+      PullRequest.countDocuments({ student: studentId }),
+      Issue.countDocuments({ student: studentId }),
+      Review.countDocuments({ reviewer: studentId }),
+      Repository.countDocuments({ studentId }),
+      Commit.countDocuments({ studentId, committedDate: { $gte: sevenDaysAgo } }),
+      Student.find({ deletedAt: null, status: "active" })
+        .select("_id activityScore")
+        .sort({ activityScore: -1, createdAt: 1 })
+        .lean(),
+    ]);
+
+    const rankIndex = allScores.findIndex((s) => String(s._id) === String(studentId));
+    const rank = rankIndex >= 0 ? rankIndex + 1 : allScores.length || 1;
+    const totalStudents = allScores.length || 1;
+    const weeklyGoal = student.weeklyGoal || 10;
+
+    return {
+      studentId: String(student._id),
+      rank,
+      totalStudents,
+      score: student.activityScore || 0,
+      commits: totalCommits,
+      pullRequests: totalPRs,
+      issues: totalIssues,
+      reviews: totalReviews,
+      repositories: totalRepos,
+      currentStreak: student.currentStreak || 0,
+      longestStreak: student.longestStreak || 0,
+      totalContributions: student.totalContributions || 0,
+      weeklyCommits,
+      weeklyGoal,
+      weeklyGoalPercent: Math.min(100, Math.round((weeklyCommits / Math.max(1, weeklyGoal)) * 100)),
+      onboardingCompleted: Boolean(student.onboardingCompleted),
+      showOnLeaderboard: student.showOnLeaderboard !== false,
+      syncStatus: student.syncStatus || "pending",
+      lastSyncedAt: student.lastSyncedAt || null,
+    };
+  }
+
+  /**
+   * Computes real student achievements/badges from GitHub telemetry
+   */
+  async getMyAchievements(studentId) {
+    const student = await Student.findById(studentId).lean();
+    if (!student) throw new ApiError(404, "Student not found");
+
+    const [commits, prs, issues, reviews, repos, langs] = await Promise.all([
+      Commit.countDocuments({ studentId }),
+      PullRequest.countDocuments({ student: studentId }),
+      Issue.countDocuments({ student: studentId }),
+      Review.countDocuments({ reviewer: studentId }),
+      Repository.find({ studentId }).select("stargazersCount primaryLanguage").lean(),
+      Technology.distinct("name", { studentId }),
+    ]);
+
+    const totalStars = repos.reduce((sum, r) => sum + (r.stargazersCount || 0), 0);
+    const uniqueLanguages = new Set([
+      ...langs,
+      ...repos.map((r) => r.primaryLanguage).filter(Boolean),
+    ]).size;
+    const totalContributions = student.totalContributions || commits;
+    const streak = Math.max(student.currentStreak || 0, student.longestStreak || 0);
+
+    const badges = [
+      {
+        id: "first-commit",
+        title: "First Commit",
+        description: "Pushed your first tracked commit to GitHub.",
+        category: "Commits",
+        unlocked: commits >= 1,
+        progress: Math.min(commits, 1),
+        target: 1,
+      },
+      {
+        id: "first-pr",
+        title: "Pull Request Pioneer",
+        description: "Opened or merged your first pull request.",
+        category: "Collaboration",
+        unlocked: prs >= 1,
+        progress: Math.min(prs, 1),
+        target: 1,
+      },
+      {
+        id: "streak-7",
+        title: "7-Day Streak",
+        description: "Maintained coding contributions for 7 consecutive days.",
+        category: "Consistency",
+        unlocked: streak >= 7,
+        progress: Math.min(streak, 7),
+        target: 7,
+      },
+      {
+        id: "contrib-100",
+        title: "Century Coder",
+        description: "Reached 100 total GitHub contributions.",
+        category: "Milestones",
+        unlocked: totalContributions >= 100,
+        progress: Math.min(totalContributions, 100),
+        target: 100,
+      },
+      {
+        id: "polyglot-3",
+        title: "Polyglot Developer",
+        description: "Built projects across 3 or more programming languages.",
+        category: "Skills",
+        unlocked: uniqueLanguages >= 3,
+        progress: Math.min(uniqueLanguages, 3),
+        target: 3,
+      },
+      {
+        id: "repos-3",
+        title: "Repository Architect",
+        description: "Published 3 or more public GitHub repositories.",
+        category: "Repositories",
+        unlocked: repos.length >= 3,
+        progress: Math.min(repos.length, 3),
+        target: 3,
+      },
+      {
+        id: "reviewer-1",
+        title: "Peer Reviewer",
+        description: "Completed a code review or issue triage.",
+        category: "Collaboration",
+        unlocked: reviews + issues >= 1,
+        progress: Math.min(reviews + issues, 1),
+        target: 1,
+      },
+      {
+        id: "starred-repo",
+        title: "Star Collector",
+        description: "Earned stars from the community on a repository.",
+        category: "Impact",
+        unlocked: totalStars >= 1,
+        progress: Math.min(totalStars, 1),
+        target: 1,
+      },
+    ];
+
+    return {
+      badges,
+      unlockedCount: badges.filter((b) => b.unlocked).length,
+      totalCount: badges.length,
+    };
+  }
+
+  /**
+   * Updates student's personal preferences & onboarding flag
+   */
+  async updateMyPreferences(studentId, payload) {
+    const updates = {};
+    if (payload.showOnLeaderboard !== undefined) {
+      updates.showOnLeaderboard = Boolean(payload.showOnLeaderboard);
+    }
+    if (payload.weeklyGoal !== undefined) {
+      updates.weeklyGoal = Math.min(200, Math.max(1, parseInt(payload.weeklyGoal, 10) || 10));
+    }
+    if (payload.onboardingCompleted !== undefined) {
+      updates.onboardingCompleted = Boolean(payload.onboardingCompleted);
+    }
+
+    const updated = await Student.findByIdAndUpdate(
+      studentId,
+      { $set: updates },
+      { returnDocument: "after" }
+    ).lean();
+    if (!updated) throw new ApiError(404, "Student not found");
+    return updated;
+  }
+
+  /**
+   * Deletes student's own account and telemetry cleanly (Data Passport right to erasure)
+   */
+  async deleteMyAccount(studentId, reqMeta = {}) {
+    await this.deleteData(studentId, { _id: studentId, role: "student" }, reqMeta);
+    await GithubAccount.deleteMany({ studentId });
+    await Student.findByIdAndUpdate(studentId, {
+      $set: {
+        status: "inactive",
+        isActive: false,
+        isDeleted: true,
+        deletedAt: new Date(),
+      },
+      $inc: { tokenVersion: 1 },
+    });
+    return { message: "Your account and telemetry have been deleted." };
   }
 
   /**

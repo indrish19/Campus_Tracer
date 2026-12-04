@@ -161,6 +161,29 @@ export class StudentsController {
       profile
     ).send(res);
   });
+
+  getMyDashboard = asyncHandler(async (req, res) => {
+    const data = await studentsService.getMyDashboard(req.user._id);
+    return new ApiResponse(200, "Student dashboard retrieved successfully", data).send(res);
+  });
+
+  getMyAchievements = asyncHandler(async (req, res) => {
+    const data = await studentsService.getMyAchievements(req.user._id);
+    return new ApiResponse(200, "Achievements retrieved successfully", data).send(res);
+  });
+
+  updateMyPreferences = asyncHandler(async (req, res) => {
+    const updated = await studentsService.updateMyPreferences(req.user._id, req.body || {});
+    return new ApiResponse(200, "Preferences updated successfully", updated).send(res);
+  });
+
+  deleteMyAccount = asyncHandler(async (req, res) => {
+    const reqMeta = { ip: req.ip, userAgent: req.get("user-agent") };
+    const result = await studentsService.deleteMyAccount(req.user._id, reqMeta);
+    res.clearCookie("token");
+    res.clearCookie("refreshToken");
+    return new ApiResponse(200, result.message, result).send(res);
+  });
 }
 
 export const studentsController = new StudentsController();

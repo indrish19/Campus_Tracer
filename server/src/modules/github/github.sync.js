@@ -848,6 +848,7 @@ export const syncStudentGitHub = async (studentId, options = {}) => {
 
     student.syncStatus = "synced";
     student.lastSyncedAt = new Date();
+    student.publicRepoCount = Math.max(student.publicRepoCount || 0, repos.length);
     student.totalContributions = totalContributions;
     student.currentStreak = currentStreak;
     student.longestStreak = longestStreak;

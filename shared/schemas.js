@@ -15,7 +15,7 @@ export const StudentSchema = z.object({
   skills: z.array(z.string()),
   lastSync: z.string(),
   supportReasons: z.array(z.string()).optional(),
-})
+}).passthrough()
 
 export const StudentPageSchema = z.object({
   items: z.array(StudentSchema),
@@ -221,7 +221,7 @@ export const SyncStatusSchema = z.object({
 export const SessionSchema = z.object({
   user: StudentSchema,
   demo: z.boolean(),
-})
+}).passthrough()
 
 export const GoalSchema = z.object({ goal: z.string() })
 
