@@ -753,6 +753,17 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
 
     const adminTestRoll = `24341A${stamp.slice(0, 4)}`;
     const adminTestGh = `adm-${stamp}`;
+    const { githubService } = await import("../src/modules/github/github.service.js");
+    const verifyMock = mock.method(githubService, "verifyUser", async (u) => ({
+      exists: true,
+      id: `77${stamp}`,
+      login: String(u).toLowerCase(),
+      name: "Nithin Test",
+      avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4",
+      bio: "",
+      publicRepos: 2,
+      repos: [],
+    }));
 
     try {
       // Invalid batch must return the exact field message (not generic "Validation failed")
@@ -796,6 +807,7 @@ test("Self-Registration OAuth, Unified Login Role Redirect, Admin Analytics & Se
       });
       assert.equal(okRes.status, 201);
     } finally {
+      verifyMock.mock.restore();
       await Student.deleteMany({ rollNumber: adminTestRoll });
     }
   });
